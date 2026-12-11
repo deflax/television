@@ -1,5 +1,19 @@
+.stream-afterglow {
+    display: none;
+}
+
 @supports (animation-timeline: scroll(root block)) and (animation-range: 0% 100%) {
     @media (prefers-reduced-motion: no-preference) {
+        :root {
+            --afterglow-length: 0px;
+            /* End the panel sequence at the footer, not at the end of the echo. */
+            --broadcast-scroll: max(1px, 100% - var(--afterglow-length));
+        }
+
+        :root:has(.stream-afterglow:not([hidden])) {
+            --afterglow-length: 540svh;
+        }
+
         /* Leave a scroll runway on desktops where the content may fit on one screen. */
         @media (min-width: 768px) {
             .stream-home {
@@ -8,15 +22,17 @@
         }
 
         [data-scroll-scene] {
-            --rise-start: 2%;
-            --rise-end: 32%;
+            --rise-start: 0.02;
+            --rise-end: 0.32;
             --rise-distance: 20px;
             --bend: 5deg;
             --roll: calc(var(--bend) * 0.4);
             --hue: 135deg;
             animation: stream-rise linear, stream-warp ease-in forwards;
             animation-timeline: scroll(root block);
-            animation-range: var(--rise-start) var(--rise-end), 30% 100%;
+            animation-range:
+                calc(var(--broadcast-scroll) * var(--rise-start)) calc(var(--broadcast-scroll) * var(--rise-end)),
+                calc(var(--broadcast-scroll) * 0.3) var(--broadcast-scroll);
         }
 
         [data-scroll-scene="status"] {
@@ -26,8 +42,8 @@
 
         [data-scroll-scene="schedule"],
         [data-scroll-scene="controls"] {
-            --rise-start: 6%;
-            --rise-end: 42%;
+            --rise-start: 0.06;
+            --rise-end: 0.42;
             --rise-distance: 12px;
         }
 
@@ -43,18 +59,141 @@
         }
 
         [data-scroll-scene="footer"] {
-            --rise-start: 12%;
-            --rise-end: 55%;
+            --rise-start: 0.12;
+            --rise-end: 0.55;
             --rise-distance: clamp(16px, 4vh, 36px);
         }
 
         [data-scroll-scene="footer"]:nth-child(odd) {
-            --rise-start: 18%;
-            --rise-end: 65%;
+            --rise-start: 0.18;
+            --rise-end: 0.65;
         }
 
         [data-scroll-scene]:has(:fullscreen, .plyr--fullscreen-fallback, .dropdown-menu.show) {
             animation: none;
+        }
+
+        .stream-afterglow:not([hidden]) {
+            display: block;
+            block-size: var(--afterglow-length);
+            background: #0c0815;
+        }
+
+        .stream-afterglow__viewport {
+            position: sticky;
+            inset-block-start: 66px;
+            block-size: calc(100dvh - 66px);
+            display: grid;
+            place-items: center;
+            overflow: clip;
+            background:
+                repeating-linear-gradient(0deg, #0003 0 1px, transparent 1px 5px),
+                radial-gradient(ellipse at 50% 68%, #36204f, transparent 68%),
+                #0c0815;
+        }
+
+        .stream-afterglow__label {
+            position: absolute;
+            inset-block-start: clamp(1rem, 6svh, 4rem);
+            z-index: 1;
+            padding: 0.35em 0.65em;
+            border: 1px solid #bc9ad080;
+            background: #160c20;
+            color: #dec2ef;
+            font: 0.75rem/1.5 monospace;
+            letter-spacing: 0.25em;
+            text-transform: uppercase;
+        }
+
+        .stream-afterglow__echo {
+            --echo-width: min(72vw, 36rem, 88svh);
+            --scanlines: repeating-linear-gradient(0deg, #0005 0 1px, transparent 1px 4px);
+            grid-area: 1 / 1;
+            inline-size: var(--echo-width);
+            aspect-ratio: 16 / 9;
+            border: 2px solid #cab5f9;
+            border-radius: 0.75rem;
+            display: grid;
+            place-items: center;
+            opacity: 0;
+        }
+
+        [data-echo="poster"] {
+            background: var(--scanlines), url("../images/poster.png") var(--echo-pan) center / 116% auto;
+        }
+
+        [data-echo="meadow"] {
+            aspect-ratio: 4 / 3;
+            background: var(--scanlines), url("../images/derks24-ostfriesland.jpg") var(--echo-pan) center / cover;
+        }
+
+        [data-echo="caption"] {
+            inline-size: calc(0.82 * var(--echo-width));
+            aspect-ratio: 2 / 1;
+            padding: 0.65rem;
+            border-style: dashed;
+            border-color: #ffcd8e;
+            background: repeating-linear-gradient(135deg, #451732 0 1.5rem, #381329 1.5rem 3rem);
+            color: #ffeec7;
+            font: 800 clamp(1.05rem, 3.4vmin, 2.8rem) / 1.05 system-ui, sans-serif;
+            text-align: center;
+            text-transform: uppercase;
+            text-wrap: balance;
+        }
+
+        [data-echo="bars"] {
+            inline-size: calc(0.76 * var(--echo-width));
+            aspect-ratio: 4 / 3;
+            background:
+                var(--scanlines),
+                linear-gradient(to right, #d6ccd8 14.3%, #f9d94c 0 28.6%, #42ded0 0 42.9%, #6add60 0 57.1%,
+                    #d454bd 0 71.4%, #ed4e54 0 85.7%, #5550d7 0) top / 100% 74% no-repeat,
+                repeating-linear-gradient(to right, #e0dbe7 0 12%, #211538 12% 25%);
+        }
+
+        [data-echo="station"] {
+            inline-size: calc(0.55 * var(--echo-width));
+            aspect-ratio: 1;
+            border-radius: 50%;
+            background:
+                var(--scanlines),
+                url("../images/logo.png") center / 62% no-repeat,
+                repeating-radial-gradient(circle, #f8d7f0 0 8px, #d9bce9 8px 12px);
+        }
+
+        [data-echo="terminal"] {
+            inline-size: calc(0.82 * var(--echo-width));
+            aspect-ratio: 3.2;
+            padding: 0.5rem;
+            border-color: #5ae6bb;
+            border-inline-start-width: 0.55rem;
+            background: var(--scanlines), #10241e;
+            color: #9fffd6;
+            font: 600 clamp(0.8rem, 2.5vmin, 1.55rem) / 1.15 monospace;
+            text-align: center;
+        }
+
+        [data-echo="sheep"] {
+            inline-size: calc(0.53 * var(--echo-width));
+            aspect-ratio: 1;
+            border-color: #f5c27a;
+            background: radial-gradient(circle, #c377ac 1px, transparent 2px) top left / 12px 12px, #3b224a;
+        }
+
+        [data-echo="sheep"]::before {
+            content: "";
+            grid-area: 1 / 1;
+            inline-size: 75%;
+            aspect-ratio: 1;
+            /* One tile of the live flock's 16 by 11 sprite atlas. */
+            background: url("../vendor/sheep/rsc/sheep.png") no-repeat;
+            background-size: 1600% 1100%;
+            background-position: calc(var(--echo-sheep-column) * 100% / 15) calc(var(--echo-sheep-row) * 100% / 10);
+            image-rendering: pixelated;
+        }
+
+        [data-echo="sheep"] > span {
+            display: none;
         }
     }
 }

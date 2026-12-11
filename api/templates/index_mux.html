@@ -98,7 +98,16 @@
 <script src="{{ static_asset_url('js/sse.js') }}"></script>
 {% endblock %}
 
+{% block after_footer %}
+<div class="stream-afterglow" aria-hidden="true" hidden>
+  <div class="stream-afterglow__viewport">
+    <span class="stream-afterglow__label">Signal echo / <span>000</span></span>
+  </div>
+</div>
+{% endblock %}
+
 {% block extra_scripts %}
+<script src="{{ static_asset_url('js/stream-scroll.js') }}"></script>
 <script src="{{ static_asset_url('js/sheep/action-catalog.js') }}"></script>
 <script src="{{ static_asset_url('js/sheep/surface-planner.js') }}"></script>
 <script src="{{ static_asset_url('js/sheep/runtime-engine.js') }}"></script>
