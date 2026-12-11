@@ -1,10 +1,10 @@
 <!-- templates/footer.html -->
 <div class="content-container bg-dark text-white">
-<div id="info" class="container-fluid pt-1 pb-3 px-3 bg-dark text-white">
+<div{% if not replay %} id="info"{% endif %} class="container-fluid pt-1 pb-3 px-3 bg-dark text-white">
 <div class="row">
   <div class="col-lg-1 d-none d-md-block">
   </div>    
-  <div class="col-12 col-md-6 col-lg-5 col-xl-5 sheep-surface" data-scroll-scene="footer" style="border-top: dashed var(--bs-secondary)">
+  <div class="col-12 col-md-6 col-lg-5 col-xl-5{% if not replay %} sheep-surface{% endif %}" style="border-top: dashed var(--bs-secondary)">
     <div class="content">
 <pre>
   _______________________________
@@ -23,7 +23,7 @@
 </pre>
     </div>
   </div>
-  <div class="col-12 col-md-3 col-lg-3 col-xl-3 sheep-surface" data-scroll-scene="footer" style="border-left: dashed var(--bs-secondary); border-top: dashed var(--bs-secondary)">
+  <div class="col-12 col-md-3 col-lg-3 col-xl-3{% if not replay %} sheep-surface{% endif %}" style="border-left: dashed var(--bs-secondary); border-top: dashed var(--bs-secondary)">
     <div class="content">
       <p></p>
       <p>Loops by <a href='https://pixabay.com/users/sharaed-10850801/' target=_blank>sharaed</a></p>
@@ -32,7 +32,7 @@
       <p><a href='/privacy-policy' target='_blank' rel='noopener noreferrer'>Privacy Policy</a></p>
     </div>
   </div>  
-  <div class="col-12 col-md-3 col-lg-2 col-xl-2 sheep-surface" data-scroll-scene="footer" style="border-left: dashed var(--bs-secondary); border-top: dashed var(--bs-secondary)">
+  <div class="col-12 col-md-3 col-lg-2 col-xl-2{% if not replay %} sheep-surface{% endif %}" style="border-left: dashed var(--bs-secondary); border-top: dashed var(--bs-secondary)">
     <div class="content">
       <p></p>
       <p><a href='https://jungletrain.net/' target=_blank><img src="/static/images/jungletrain.png" alt="jungletrain"height="64"></a><a href='https://amoris.sknt.ru/' target=_blank><img src="/static/images/anima.png" alt="Anima Amoris" height="64"></a></p>
@@ -41,8 +41,10 @@
     </div>
   </div>
 </div>
+{% if not replay %}
 <div id="sheep-debug-easter-egg" class="sheep-debug-easter-egg" hidden>
   <button type="button" id="sheep-debug-btn" class="sheep-debug-toggle" aria-label="Toggle collision debug overlay" aria-pressed="false" title="Collision debug">π</button>
 </div>
+{% endif %}
 </div>
 </div>
