@@ -489,6 +489,9 @@ class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
         self.channel = self.module.discord.VoiceChannel()
         self.channel.id = 456
         self.channel.guild = types.SimpleNamespace(voice_client=None, me=object())
+        self.channel.members = []
+        self.channel.connect = AsyncMock(side_effect=self.connect_voice)
+        self.listener = types.SimpleNamespace(id=2, bot=False)
         self.channel.permissions_for = Mock(
             return_value=types.SimpleNamespace(view_channel=True, connect=True, speak=True),
         )
@@ -497,8 +500,9 @@ class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
         self.manager.voice_channel_id = self.channel.id
         self.manager.voice_audio_url = 'http://mux:8091/live/audio.m3u8'
         self.manager.live_channel_id = 0
-        self.manager.VOICE_RETRY_SECONDS = 0
+        self.manager.VOICE_RETRY_SECONDS = 0.01
         self.manager._voice_task = None
+        self.manager._voice_changed = asyncio.Event()
         self.manager._startup_greeting_sent = False
         self.manager.logger = Mock()
         self.manager.scheduler = Mock(running=True)
@@ -512,6 +516,21 @@ class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
         self.manager._setup_bot_events()
         self.addAsyncCleanup(self.manager.close)
         self.playbacks = asyncio.Queue()
+        self.disconnections = asyncio.Queue()
+
+    async def connect_voice(self, **kwargs):
+        voice = self.make_voice()
+        self.channel.guild.voice_client = voice
+        return voice
+
+    async def move_member(self, member, before=None, after=None):
+        if before is self.channel:
+            self.channel.members.remove(member)
+        if after is self.channel:
+            self.channel.members.append(member)
+        await self.events['on_voice_state_update'](
+            member, types.SimpleNamespace(channel=before), types.SimpleNamespace(channel=after),
+        )
 
     def make_voice(self):
         def play(source, *, after):
@@ -526,6 +545,7 @@ class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
         async def disconnect(*, force):
             self.channel.guild.voice_client = None
             stop()
+            self.disconnections.put_nowait(voice)
 
         voice = types.SimpleNamespace(
             channel=self.channel, after=None, play=Mock(side_effect=play),
@@ -544,7 +564,71 @@ class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
         self.manager.bot.get_channel.assert_not_called()
         self.module.discord.FFmpegOpusAudio.assert_not_called()
 
+    async def test_first_human_starts_relay_and_last_human_leaving_disconnects(self):
+        await self.events['on_ready']()
+        await asyncio.sleep(0)
+        self.channel.connect.assert_not_awaited()
+
+        other_bot = types.SimpleNamespace(id=3, bot=True)
+        await self.move_member(other_bot, after=self.channel)
+        await asyncio.sleep(0)
+        self.channel.connect.assert_not_awaited()
+        self.module.discord.FFmpegOpusAudio.assert_not_called()
+
+        await self.move_member(self.listener, after=self.channel)
+        voice = await self.next_playback()
+        self.channel.connect.assert_awaited_once()
+
+        second_listener = types.SimpleNamespace(id=4, bot=False)
+        await self.move_member(second_listener, after=self.channel)
+        await self.move_member(self.listener, before=self.channel)
+        await asyncio.sleep(0)
+        voice.stop.assert_not_called()
+
+        await self.move_member(second_listener, before=self.channel)
+        self.assertIs(await asyncio.wait_for(self.disconnections.get(), timeout=1), voice)
+        self.assertIsNone(self.channel.guild.voice_client)
+        self.channel.connect.assert_awaited_once()
+        self.module.discord.FFmpegOpusAudio.assert_called_once()
+
+        await self.move_member(self.listener, after=self.channel)
+        self.assertIsNot(await self.next_playback(), voice)
+        self.assertEqual(self.channel.connect.await_count, 2)
+
+    async def test_last_listener_leaves_during_join_without_starting_ffmpeg(self):
+        self.channel.members.append(self.listener)
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def connect(**kwargs):
+            voice = await self.connect_voice(**kwargs)
+            entered.set()
+            await release.wait()
+            return voice
+
+        self.channel.connect = AsyncMock(side_effect=connect)
+        await self.events['on_ready']()
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        voice = self.channel.guild.voice_client
+        await self.move_member(self.listener, before=self.channel)
+        release.set()
+        self.assertIs(await asyncio.wait_for(self.disconnections.get(), timeout=1), voice)
+        self.module.discord.FFmpegOpusAudio.assert_not_called()
+        self.channel.connect.assert_awaited_once()
+
+    async def test_ready_refresh_disconnects_when_listener_left_during_outage(self):
+        self.channel.members.append(self.listener)
+        await self.events['on_ready']()
+        voice = await self.next_playback()
+
+        # A fresh guild snapshot can replace the cached audience without a leave event.
+        self.channel.members.clear()
+        await self.events['on_ready']()
+        self.assertIs(await asyncio.wait_for(self.disconnections.get(), timeout=1), voice)
+        self.channel.connect.assert_awaited_once()
+
     async def test_retries_join_and_audio_without_duplicate_connection(self):
+        self.channel.members.append(self.listener)
         attempts = 0
         first_voice, second_voice = self.make_voice(), self.make_voice()
 
@@ -573,6 +657,7 @@ class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
         second_voice.stop.assert_called_once()
 
     async def test_move_stops_relay_in_the_other_channel(self):
+        self.channel.members.append(self.listener)
         voice = self.make_voice()
         self.channel.guild.voice_client = voice
         replacement = self.make_voice()
@@ -587,7 +672,7 @@ class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
 
         other_channel = types.SimpleNamespace(id=789)
         voice.channel = other_channel
-        member = types.SimpleNamespace(id=1, guild=self.channel.guild)
+        member = types.SimpleNamespace(id=1, bot=True)
         await self.events['on_voice_state_update'](
             member, types.SimpleNamespace(channel=self.channel), types.SimpleNamespace(channel=other_channel),
         )

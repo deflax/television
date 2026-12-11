@@ -149,6 +149,7 @@ class DiscordBotManager:
         self._channel_messages = {}  # channel_id -> deque of discord.Message
         self._startup_greeting_sent = False
         self._voice_task: asyncio.Task | None = None
+        self._voice_changed = asyncio.Event()
         self._daily_announcement_lock = asyncio.Lock()
         self._visitor_debounce_handle = None  # asyncio.TimerHandle for debounced visitor updates
         self._visitor_debounce_seconds = 5.0  # coalesce rapid visitor changes into one Discord update
@@ -387,37 +388,67 @@ class DiscordBotManager:
         if error is not None:
             self.logger.warning('Discord voice audio ended: %s', error)
 
+    @staticmethod
+    def _has_voice_listeners(channel: discord.VoiceChannel) -> bool:
+        return any(not member.bot for member in channel.members)
+
+    def _voice_audience_changed(self, channel: discord.VoiceChannel, *, bot_left: bool = False) -> None:
+        if bot_left or not self._has_voice_listeners(channel):
+            voice = channel.guild.voice_client
+            if voice is not None:
+                # End the current source so the relay can disconnect or rejoin the right channel.
+                voice.stop()
+        self._voice_changed.set()
+
     async def _broadcast_voice(self):
         while True:
             await self.bot.wait_until_ready()
+            self._voice_changed.clear()
             try:
                 channel = self.bot.get_channel(self.voice_channel_id)
                 if not isinstance(channel, discord.VoiceChannel):
                     raise discord.ClientException('Configured channel is not an available voice channel')
 
                 voice = channel.guild.voice_client
+                has_listeners = self._has_voice_listeners(channel)
+                if voice is not None and (not has_listeners or voice.channel.id != channel.id):
+                    await voice.disconnect(force=True)
+                    continue
+                if not has_listeners:
+                    await self._voice_changed.wait()
+                    continue
+
                 if voice is None:
                     permissions = channel.permissions_for(channel.guild.me)
                     if not (permissions.view_channel and permissions.connect and permissions.speak):
                         raise discord.ClientException('Bot needs View Channel, Connect and Speak permissions')
-                    voice = await channel.connect(timeout=15, self_deaf=True)
-
-                if voice.channel.id != channel.id:
-                    await voice.disconnect(force=True)
-                elif voice.is_connected():
+                    await channel.connect(timeout=15, self_deaf=True)
+                    # The last listener may have left during the voice handshake.
+                    continue
+                if voice.is_connected():
                     await self._play_voice_audio(voice)
             except (discord.DiscordException, aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
                 self.logger.warning('Discord voice channel %s: %s', self.voice_channel_id, exc)
 
-            await asyncio.sleep(self.VOICE_RETRY_SECONDS)
+            try:
+                await asyncio.wait_for(self._voice_changed.wait(), self.VOICE_RETRY_SECONDS)
+            except asyncio.TimeoutError:
+                pass
 
     def _setup_bot_events(self):
         """Setup Discord bot events."""
 
         @self.bot.event
         async def on_ready():
-            if self.voice_channel_id and self._voice_task is None:
-                self._voice_task = asyncio.create_task(self._broadcast_voice())
+            if self.voice_channel_id:
+                if self._voice_task is None:
+                    self._voice_task = asyncio.create_task(self._broadcast_voice())
+                else:
+                    channel = self.bot.get_channel(self.voice_channel_id)
+                    if isinstance(channel, discord.VoiceChannel):
+                        self._voice_audience_changed(channel)
+                    else:
+                        self._voice_changed.set()
 
             if not self.scheduler.running:
                 self.scheduler.start()
@@ -444,17 +475,16 @@ class DiscordBotManager:
 
         @self.bot.event
         async def on_voice_state_update(member, before, after):
-            if (
-                self._voice_task is not None
-                and member.id == self.bot.user.id
-                and before.channel is not None
-                and before.channel.id == self.voice_channel_id
-                and after.channel != before.channel
-            ):
-                # Don't keep playing if a moderator moves the bot out of the configured channel.
-                voice = member.guild.voice_client
-                if voice is not None:
-                    voice.stop()
+            if self._voice_task is None or before.channel == after.channel:
+                return
+
+            left_target = before.channel is not None and before.channel.id == self.voice_channel_id
+            channel = before.channel if left_target else after.channel
+            if not isinstance(channel, discord.VoiceChannel) or channel.id != self.voice_channel_id:
+                return
+            if member.bot and (not left_target or member.id != self.bot.user.id):
+                return
+            self._voice_audience_changed(channel, bot_left=member.bot)
 
     def _setup_bot_commands(self):
         """Setup Discord bot commands."""
