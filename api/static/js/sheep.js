@@ -20,6 +20,7 @@ window.SheepInternals = window.SheepInternals || {};
   app.initialized = true;
 
   const MAX_SHEEP_COUNT = 6;
+  const COATS = ['original', 'cream', 'oat', 'silver', 'sand', 'taupe'];
   const config = Object.freeze({
     SPRITE_SHEET_URL: '/static/vendor/sheep/rsc/sheep.png',
     SPRITE_COLUMNS: 16,
@@ -64,15 +65,12 @@ window.SheepInternals = window.SheepInternals || {};
     };
   }
 
-  function createSheepState(id) {
+  function createSheepState() {
     return {
       x: 0,
       y: 0,
       direction: 1,
-      hueRotation: id === 1 ? 0 : Math.floor(randomBetween(1, 360)),
-      colorize: id === 1 ? 0 : randomBetween(0.65, 1),
-      saturation: id === 1 ? 1 : randomBetween(1.25, 1.55),
-      contrast: id === 1 ? 1 : randomBetween(1.02, 1.1),
+      coat: COATS.find((coat) => manager.instances.every((sheep) => sheep.state.coat !== coat)),
       currentFrame: null,
       lastTimestamp: 0,
       animationFrame: 0,
@@ -120,7 +118,7 @@ window.SheepInternals = window.SheepInternals || {};
   }
 
   function createSheepInstance(id) {
-    const state = createSheepState(id);
+    const state = createSheepState();
     const refs = createSheepRefs();
     const context = {
       window,

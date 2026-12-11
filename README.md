@@ -282,6 +282,7 @@ The audio-only endpoint is not an ABR variant and does not change `ABR_VARIANTS`
 
 The live page's **sheep** button enables or disables the flock and stores that preference locally. Click a sheep to open its action menu.
 
+- The first sheep keeps its original sprite colors. New arrivals use subtly different cream, oat, silver, sand, and taupe tones.
 - Compact body boxes ignore the sprite atlas's transparent margins. Awareness encounters trigger a single turn away followed by a retreat, without a separate sitting, glance, or tumbling sequence beforehand. Swept body contacts prevent sheep from passing through one another between frames. Encounter ownership and a cooldown avoid repeated reactions.
 - Only real, visible sheep participate. UFOs, visiting black-sheep props, other props, and abducted or disabled sheep do not obstruct movement. Sheep bounce aside rather than forming permanent stacks.
 - `.sheep-surface` elements provide one-way top edges: sheep can pass upward through them and land while descending. Visible sides support longer climbs without increasing the short-jump limit. Sheep can roam through the navigation area and stand on the video's actual top without reserving extra space above the video.

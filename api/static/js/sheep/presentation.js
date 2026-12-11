@@ -68,17 +68,6 @@ window.SheepInternals = window.SheepInternals || {};
       element.style.backgroundSize = `calc(var(--sheep-size) * ${config.SPRITE_COLUMNS}) calc(var(--sheep-size) * ${config.SPRITE_ROWS})`;
     }
 
-    function applySpriteHueStyles(element) {
-      if (!element) {
-        return;
-      }
-
-      element.style.setProperty('--sheep-hue-rotation', `${state.hueRotation}deg`);
-      element.style.setProperty('--sheep-colorize', state.colorize);
-      element.style.setProperty('--sheep-saturation', state.saturation);
-      element.style.setProperty('--sheep-contrast', state.contrast);
-    }
-
     function applyAtlasFrame(element, frame, force, previousFrame) {
       if (!element) {
         return previousFrame;
@@ -287,7 +276,7 @@ window.SheepInternals = window.SheepInternals || {};
       if (refs.sprite) {
         refs.sprite.title = 'Sheepy';
         applySpriteSheetStyles(refs.sprite);
-        applySpriteHueStyles(refs.sprite);
+        refs.sprite.dataset.coat = state.coat;
       }
 
       if (refs.propSprite) {
@@ -318,7 +307,7 @@ window.SheepInternals = window.SheepInternals || {};
 
       const sprite = createSpriteElement('sheep-layer__sprite');
       sprite.title = 'Sheepy';
-      applySpriteHueStyles(sprite);
+      sprite.dataset.coat = state.coat;
       const menu = createMenuElement();
 
       layer.appendChild(propSprite);

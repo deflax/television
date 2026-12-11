@@ -9,10 +9,6 @@
     --sheep-prop-opacity: 0.9;
     --sheep-hidden-opacity: 0;
     --sheep-visible-opacity: 1;
-    --sheep-hue-rotation: 0deg;
-    --sheep-colorize: 0;
-    --sheep-saturation: 1;
-    --sheep-contrast: 1;
     --sheep-shadow: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.45));
     --sheep-menu-bg: rgba(14, 14, 18, 0.94);
     --sheep-menu-border: rgba(255, 255, 255, 0.16);
@@ -84,9 +80,29 @@
 
 .sheep-layer__sprite {
     opacity: var(--sheep-sprite-opacity);
-    filter: sepia(var(--sheep-colorize)) hue-rotate(var(--sheep-hue-rotation)) saturate(var(--sheep-saturation)) contrast(var(--sheep-contrast)) var(--sheep-shadow);
+    filter: var(--sheep-coat,) var(--sheep-shadow);
     pointer-events: auto;
     cursor: pointer;
+}
+
+.sheep-layer__sprite[data-coat="cream"] {
+    --sheep-coat: saturate(0.73) brightness(1.055);
+}
+
+.sheep-layer__sprite[data-coat="oat"] {
+    --sheep-coat: saturate(0.85) brightness(0.93);
+}
+
+.sheep-layer__sprite[data-coat="silver"] {
+    --sheep-coat: saturate(0.45) brightness(0.97);
+}
+
+.sheep-layer__sprite[data-coat="sand"] {
+    --sheep-coat: saturate(0.82) sepia(0.16) brightness(0.9);
+}
+
+.sheep-layer__sprite[data-coat="taupe"] {
+    --sheep-coat: saturate(0.59) brightness(0.85);
 }
 
 .sheep-layer__prop {
