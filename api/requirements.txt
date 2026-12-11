@@ -10,5 +10,7 @@ Jinja2==3.1.6
 MarkupSafe==3.0.4
 Werkzeug==3.1.9
 discord.py[voice]==2.7.1
+# discord.py 2.7.1 does not support davey 0.2's DAVE key transitions (Rapptz/discord.py#10548).
+davey==0.1.7
 audioop-lts==0.2.2
 python-ffmpeg==2.0.12
