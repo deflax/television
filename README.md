@@ -169,6 +169,14 @@ A multi-channel live streaming platform with automated scheduling, Discord integ
 | `DISCORDBOT_LIVE_CHANNEL_ID` | Discord channel ID for live stream announcements |
 | `DISCORDBOT_TIMECODE_CHANNEL_ID` | Discord channel ID for timecode messages |
 | `DISCORDBOT_LIVE_CHANNEL_UPDATE` | Live announcement interval in minutes (default: `1440`) |
+| `DISCORDBOT_VOICE_CHANNEL_ID` | Regular Discord voice channel for the live audio relay (unset or `0` disables it) |
+| `DISCORDBOT_AUDIO_URL` | Audio-only HLS feed for the relay (default: `http://mux:8091/live/audio.m3u8`) |
+
+#### Discord voice relay
+
+Enable the Discord bot and set `DISCORDBOT_VOICE_CHANNEL_ID` in `variables.env` to the ID of a regular voice channel (not a Stage or text channel). The bot needs **View Channel**, **Connect**, and **Speak** there. Rebuild and restart the API with `docker compose up -d --build api`.
+
+The bot joins automatically and relays the same live audio as the site, including when the station switches streams. It retries if the audio feed or voice connection drops. To turn the relay off without disabling the bot's text features, remove the voice channel ID or set it to `0`, then recreate the API container.
 
 ### Mux Service Variables
 

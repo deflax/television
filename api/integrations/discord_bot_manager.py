@@ -5,6 +5,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import Optional
+import aiohttp
 import discord
 from discord.ext.commands import Bot, CheckFailure, check
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -14,6 +15,8 @@ from utils.obfuscation import obfuscate_hostname
 
 class DiscordBotManager:
     """Manages Discord bot functionality integrated with the Flask API."""
+
+    VOICE_RETRY_SECONDS = 5
 
     @staticmethod
     def _escape_discord_markdown(text: str) -> str:
@@ -45,6 +48,8 @@ class DiscordBotManager:
         self.live_channel_id = self._read_int_env('DISCORDBOT_LIVE_CHANNEL_ID', 0, self.logger)
         self.timecode_channel_id = self._read_int_env('DISCORDBOT_TIMECODE_CHANNEL_ID', 0, self.logger)
         self.live_channel_update = self._read_int_env('DISCORDBOT_LIVE_CHANNEL_UPDATE', 1440, self.logger)
+        self.voice_channel_id = self._read_int_env('DISCORDBOT_VOICE_CHANNEL_ID', 0, self.logger)
+        self.voice_audio_url = os.environ.get('DISCORDBOT_AUDIO_URL') or 'http://mux:8091/live/audio.m3u8'
         self.scheduler_hostname = os.environ.get('SERVER_NAME', 'example.com')
 
         # Discord client
@@ -69,6 +74,7 @@ class DiscordBotManager:
         self.max_channel_messages = 1
         self._channel_messages = {}  # channel_id -> deque of discord.Message
         self._startup_greeting_sent = False
+        self._voice_task: asyncio.Task | None = None
         self._daily_announcement_lock = asyncio.Lock()
         self._visitor_debounce_handle = None  # asyncio.TimerHandle for debounced visitor updates
         self._visitor_debounce_seconds = 5.0  # coalesce rapid visitor changes into one Discord update
@@ -278,11 +284,67 @@ class DiscordBotManager:
 
         return check(predicate)
 
+    async def _play_voice_audio(self, voice):
+        source = discord.FFmpegOpusAudio(
+            self.voice_audio_url,
+            before_options='-rw_timeout 5000000 -f hls -live_start_index -2 -max_reload 4 -m3u8_hold_counters 4',
+            options='-vn -loglevel error',
+        )
+        loop = asyncio.get_running_loop()
+        finished = loop.create_future()
+
+        def after(error):
+            # discord.py invokes this from its audio player thread.
+            loop.call_soon_threadsafe(finished.set_result, error)
+
+        try:
+            voice.play(source, after=after)
+        except discord.ClientException:
+            source.cleanup()
+            raise
+
+        try:
+            error = await asyncio.shield(finished)
+        except asyncio.CancelledError:
+            voice.stop()
+            await finished
+            raise
+
+        if error is not None:
+            self.logger.warning('Discord voice audio ended: %s', error)
+
+    async def _broadcast_voice(self):
+        while True:
+            await self.bot.wait_until_ready()
+            try:
+                channel = self.bot.get_channel(self.voice_channel_id)
+                if not isinstance(channel, discord.VoiceChannel):
+                    raise discord.ClientException('Configured channel is not an available voice channel')
+
+                voice = channel.guild.voice_client
+                if voice is None:
+                    permissions = channel.permissions_for(channel.guild.me)
+                    if not (permissions.view_channel and permissions.connect and permissions.speak):
+                        raise discord.ClientException('Bot needs View Channel, Connect and Speak permissions')
+                    voice = await channel.connect(timeout=15, self_deaf=True)
+
+                if voice.channel.id != channel.id:
+                    await voice.disconnect(force=True)
+                elif voice.is_connected():
+                    await self._play_voice_audio(voice)
+            except (discord.DiscordException, aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                self.logger.warning('Discord voice channel %s: %s', self.voice_channel_id, exc)
+
+            await asyncio.sleep(self.VOICE_RETRY_SECONDS)
+
     def _setup_bot_events(self):
         """Setup Discord bot events."""
 
         @self.bot.event
         async def on_ready():
+            if self.voice_channel_id and self._voice_task is None:
+                self._voice_task = asyncio.create_task(self._broadcast_voice())
+
             if not self.scheduler.running:
                 self.scheduler.start()
 
@@ -305,6 +367,20 @@ class DiscordBotManager:
                     self._startup_greeting_sent = True
 
             self.logger.info(f'Discord bot logged in as {self.bot.user}')
+
+        @self.bot.event
+        async def on_voice_state_update(member, before, after):
+            if (
+                self._voice_task is not None
+                and member.id == self.bot.user.id
+                and before.channel is not None
+                and before.channel.id == self.voice_channel_id
+                and after.channel != before.channel
+            ):
+                # Don't keep playing if a moderator moves the bot out of the configured channel.
+                voice = member.guild.voice_client
+                if voice is not None:
+                    voice.stop()
 
     def _setup_bot_commands(self):
         """Setup Discord bot commands."""
@@ -1001,8 +1077,14 @@ class DiscordBotManager:
             await self.bot.start(self.bot_token)
         except Exception as e:
             self.logger.error(f'Discord bot failed to start: {e}')
+        finally:
+            await self.close()
 
     async def close(self):
         """Close the Discord bot."""
+        if self._voice_task is not None:
+            self._voice_task.cancel()
+            await asyncio.gather(self._voice_task, return_exceptions=True)
         await self.bot.close()
-        self.scheduler.shutdown()
+        if self.scheduler.running:
+            self.scheduler.shutdown()

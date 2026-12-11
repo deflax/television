@@ -22,6 +22,14 @@ def load_discord_bot_manager_module():
     setattr(discord_module, 'NotFound', Exception)
     setattr(discord_module, 'Forbidden', Exception)
     setattr(discord_module, 'HTTPException', Exception)
+
+    class DiscordException(Exception):
+        pass
+
+    discord_module.DiscordException = DiscordException
+    discord_module.ClientException = DiscordException
+    discord_module.VoiceChannel = type('VoiceChannel', (), {})
+    discord_module.FFmpegOpusAudio = Mock()
     discord_module.AllowedMentions = types.SimpleNamespace(
         none=lambda: types.SimpleNamespace(everyone=False, users=False, roles=False, replied_user=False)
     )
@@ -230,6 +238,8 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
             get_job=Mock(return_value=None), remove_job=Mock(),
         )
         manager.live_channel_id = 123
+        manager.voice_channel_id = 0
+        manager._voice_task = None
         manager.scheduler_hostname = 'watch.example.com'
         manager._daily_announcement_lock = asyncio.Lock()
         manager._channel_messages = {}
@@ -415,6 +425,122 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         self.manager.scheduler.start.assert_called_once()
         self.manager.scheduler.add_job.assert_called_once()
         self.assertEqual(job.modify.call_count, 2)
+
+
+class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.module = load_discord_bot_manager_module()
+        self.events = {}
+        self.channel = self.module.discord.VoiceChannel()
+        self.channel.id = 456
+        self.channel.guild = types.SimpleNamespace(voice_client=None, me=object())
+        self.channel.permissions_for = Mock(
+            return_value=types.SimpleNamespace(view_channel=True, connect=True, speak=True),
+        )
+
+        self.manager = self.module.DiscordBotManager.__new__(self.module.DiscordBotManager)
+        self.manager.voice_channel_id = self.channel.id
+        self.manager.voice_audio_url = 'http://mux:8091/live/audio.m3u8'
+        self.manager.live_channel_id = 0
+        self.manager.VOICE_RETRY_SECONDS = 0
+        self.manager._voice_task = None
+        self.manager._startup_greeting_sent = False
+        self.manager.logger = Mock()
+        self.manager.scheduler = Mock(running=True)
+        self.manager.bot = types.SimpleNamespace(
+            event=lambda func: self.events.setdefault(func.__name__, func),
+            get_channel=Mock(return_value=self.channel),
+            wait_until_ready=AsyncMock(),
+            close=AsyncMock(),
+            user=types.SimpleNamespace(id=1),
+        )
+        self.manager._setup_bot_events()
+        self.addAsyncCleanup(self.manager.close)
+        self.playbacks = asyncio.Queue()
+
+    def make_voice(self):
+        def play(source, *, after):
+            voice.after = after
+            self.playbacks.put_nowait(voice)
+
+        def stop():
+            if voice.after is not None:
+                after, voice.after = voice.after, None
+                after(None)
+
+        async def disconnect(*, force):
+            self.channel.guild.voice_client = None
+            stop()
+
+        voice = types.SimpleNamespace(
+            channel=self.channel, after=None, play=Mock(side_effect=play),
+            stop=Mock(side_effect=stop), is_connected=Mock(return_value=True),
+            disconnect=AsyncMock(side_effect=disconnect),
+        )
+        return voice
+
+    async def next_playback(self):
+        return await asyncio.wait_for(self.playbacks.get(), timeout=1)
+
+    async def test_unset_voice_channel_does_not_start_playback(self):
+        self.manager.voice_channel_id = 0
+        await self.events['on_ready']()
+        await asyncio.sleep(0)
+        self.manager.bot.get_channel.assert_not_called()
+        self.module.discord.FFmpegOpusAudio.assert_not_called()
+
+    async def test_retries_join_and_audio_without_duplicate_connection(self):
+        attempts = 0
+        first_voice, second_voice = self.make_voice(), self.make_voice()
+
+        async def connect(**kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise TimeoutError('voice temporarily unavailable')
+            self.channel.guild.voice_client = first_voice if attempts == 2 else second_voice
+            return self.channel.guild.voice_client
+
+        self.channel.connect = AsyncMock(side_effect=connect)
+        await self.events['on_ready']()
+        await self.events['on_ready']()
+        self.assertIs(await self.next_playback(), first_voice)
+        after, first_voice.after = first_voice.after, None
+        await asyncio.to_thread(after, OSError('playlist not yet available'))
+        self.assertIs(await self.next_playback(), first_voice)
+        self.assertEqual(self.channel.connect.await_count, 2)
+
+        await first_voice.disconnect(force=True)
+        self.assertIs(await self.next_playback(), second_voice)
+        self.assertEqual(self.channel.connect.await_count, 3)
+        self.assertEqual(self.module.discord.FFmpegOpusAudio.call_args.args, (self.manager.voice_audio_url,))
+        await self.manager.close()
+        second_voice.stop.assert_called_once()
+
+    async def test_move_stops_relay_in_the_other_channel(self):
+        voice = self.make_voice()
+        self.channel.guild.voice_client = voice
+        replacement = self.make_voice()
+
+        async def connect(**kwargs):
+            self.channel.guild.voice_client = replacement
+            return replacement
+
+        self.channel.connect = AsyncMock(side_effect=connect)
+        await self.events['on_ready']()
+        self.assertIs(await self.next_playback(), voice)
+
+        other_channel = types.SimpleNamespace(id=789)
+        voice.channel = other_channel
+        member = types.SimpleNamespace(id=1, guild=self.channel.guild)
+        await self.events['on_voice_state_update'](
+            member, types.SimpleNamespace(channel=self.channel), types.SimpleNamespace(channel=other_channel),
+        )
+        voice.stop.assert_called_once()
+        # The relay disconnects the moved client instead of starting another source there.
+        self.assertIs(await self.next_playback(), replacement)
+        voice.disconnect.assert_awaited_once_with(force=True)
+        voice.play.assert_called_once()
 
 
 if __name__ == '__main__':
