@@ -18,7 +18,6 @@
 
 {% block extra_head %}
     <link rel="stylesheet" href="{{ static_asset_url('css/sheep.css') }}">
-    <link rel="stylesheet" href="{{ static_asset_url('css/stream-scroll.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -98,31 +97,7 @@
 <script src="{{ static_asset_url('js/sse.js') }}"></script>
 {% endblock %}
 
-{% block after_footer %}
-<div class="stream-replays" aria-hidden="true" inert hidden>
-  {% for pass in (2, 3) %}
-  <div class="stream-replay bg-dark text-white">
-    <div class="container-fluid p-3">
-      <div class="row">
-        <div class="col-12 col-lg-10 mx-auto">
-          <div class="stream-replay__picture"></div>
-          <p class="text-secondary mt-2 mb-0">Replay 0{{ pass }}</p>
-        </div>
-      </div>
-    </div>
-    {% with replay=true %}{% include 'footer.html' %}{% endwith %}
-  </div>
-  {% endfor %}
-</div>
-<div class="stream-afterglow" aria-hidden="true" hidden>
-  <div class="stream-afterglow__viewport">
-    <span class="stream-afterglow__label">Signal echo / <span>000</span></span>
-  </div>
-</div>
-{% endblock %}
-
 {% block extra_scripts %}
-<script src="{{ static_asset_url('js/stream-scroll.js') }}"></script>
 <script src="{{ static_asset_url('js/sheep/action-catalog.js') }}"></script>
 <script src="{{ static_asset_url('js/sheep/surface-planner.js') }}"></script>
 <script src="{{ static_asset_url('js/sheep/runtime-engine.js') }}"></script>
