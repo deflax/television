@@ -98,6 +98,8 @@ def load_discord_bot_manager_module():
 
     discord_module = types.ModuleType('discord')
     setattr(discord_module, 'Embed', object)
+    setattr(discord_module, 'AudioSource', object)
+    setattr(discord_module, 'FFmpegOpusAudio', object)
     setattr(discord_module, 'NotFound', Exception)
     setattr(discord_module, 'Forbidden', Exception)
     setattr(discord_module, 'HTTPException', Exception)

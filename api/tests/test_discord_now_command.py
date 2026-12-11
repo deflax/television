@@ -4,6 +4,8 @@ import sys
 import types
 import unittest
 from datetime import datetime, timezone
+from queue import Queue
+from threading import Semaphore
 from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
 
@@ -29,6 +31,8 @@ def load_discord_bot_manager_module():
     discord_module.DiscordException = DiscordException
     discord_module.ClientException = DiscordException
     discord_module.VoiceChannel = type('VoiceChannel', (), {})
+    discord_module.AudioSource = object
+    discord_module.opus = types.SimpleNamespace(OPUS_SILENCE=b'\xf8\xff\xfe')
     discord_module.FFmpegOpusAudio = Mock()
     discord_module.AllowedMentions = types.SimpleNamespace(
         none=lambda: types.SimpleNamespace(everyone=False, users=False, roles=False, replied_user=False)
@@ -427,9 +431,60 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.modify.call_count, 2)
 
 
+class BufferedDiscordAudioTest(unittest.TestCase):
+    def setUp(self):
+        self.module = load_discord_bot_manager_module()
+        self.frames = Queue()
+        self.reading = Semaphore(0)
+        self.source = types.SimpleNamespace(read=self.read_frame, cleanup=self.finish_feed, _current_error=None)
+        self.module._BufferedOpusAudio.PREROLL_FRAMES = 2
+        self.audio = self.module._BufferedOpusAudio(self.source)
+        self.addCleanup(self.audio.cleanup)
+        self.assertTrue(self.reading.acquire(timeout=1))
+        self.silence = self.module.discord.opus.OPUS_SILENCE
+
+    def read_frame(self):
+        self.reading.release()
+        return self.frames.get()
+
+    def finish_feed(self):
+        self.frames.put(b'')
+
+    def send_frame(self, frame):
+        self.frames.put(frame)
+        # The producer requests its next packet after processing this one.
+        self.assertTrue(self.reading.acquire(timeout=1))
+
+    def test_silence_during_underrun_until_audio_has_rebuffered(self):
+        self.send_frame(b'OpusHead-header')
+        self.send_frame(b'OpusTags-header')
+        self.send_frame(b'first')
+        self.assertEqual(self.audio.read(), self.silence)
+        self.send_frame(b'second')
+        self.assertEqual(self.audio.read(), b'first')
+        self.assertEqual(self.audio.read(), b'second')
+        self.assertEqual(self.audio.read(), self.silence)
+
+        self.send_frame(b'third')
+        self.assertEqual(self.audio.read(), self.silence)
+        self.send_frame(b'fourth')
+        self.assertEqual(self.audio.read(), b'third')
+        self.assertEqual(self.audio.read(), b'fourth')
+
+    def test_eof_drains_short_buffer_then_reports_ffmpeg_failure(self):
+        self.send_frame(b'last')
+        self.source._current_error = OSError('playlist failed')
+        self.finish_feed()
+        self.audio._reader.join(timeout=1)
+        self.assertEqual(self.audio.read(), b'last')
+        with self.assertRaisesRegex(OSError, 'playlist failed'):
+            self.audio.read()
+
+
 class DiscordVoiceRelayTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.module = load_discord_bot_manager_module()
+        self.enterContext(patch.object(self.module, '_BufferedOpusAudio', side_effect=lambda source: source))
         self.events = {}
         self.channel = self.module.discord.VoiceChannel()
         self.channel.id = 456

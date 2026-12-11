@@ -1,6 +1,7 @@
 import os
 import asyncio
 import logging
+import threading
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from time import monotonic
@@ -11,6 +12,79 @@ from discord.ext.commands import Bot, CheckFailure, check
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from services.schedule import programmes_for_guide
 from utils.obfuscation import obfuscate_hostname
+
+
+class _BufferedOpusAudio(discord.AudioSource):
+    """Keep FFmpeg's blocking HLS reads off Discord's 20 ms send loop."""
+
+    PREROLL_FRAMES = 200  # 4 seconds before playback starts or resumes
+    MAX_FRAMES = 400
+
+    def __init__(self, source: discord.FFmpegOpusAudio):
+        self._source = source
+        self._space = threading.Condition()
+        self._packets: deque[bytes] = deque()
+        self._buffering = True
+        self._closed = False
+        self._eof = False
+        self._error: Exception | None = None
+        self._reader = threading.Thread(target=self._fill, name='discord-hls-reader', daemon=True)
+        self._reader.start()
+
+    def _fill(self) -> None:
+        error = None
+        try:
+            packet = self._source.read()
+            # The Ogg headers that discord.py exposes are not voice packets.
+            while packet.startswith((b'OpusHead', b'OpusTags')):
+                packet = self._source.read()
+            while packet:
+                with self._space:
+                    while len(self._packets) == self.MAX_FRAMES and not self._closed:
+                        self._space.wait()
+                    if self._closed:
+                        return
+                    self._packets.append(packet)
+                packet = self._source.read()
+            # FFmpegOpusAudio records a process error rather than raising it.
+            error = self._source._current_error
+        except Exception as exc:
+            error = exc
+        finally:
+            with self._space:
+                self._error = error
+                self._eof = True
+
+    def read(self) -> bytes:
+        with self._space:
+            available = len(self._packets)
+            if self._eof and not available:
+                if self._error is not None:
+                    raise self._error
+                return b''
+            if not available:
+                self._buffering = True
+            if self._buffering and not self._eof and available < self.PREROLL_FRAMES:
+                return discord.opus.OPUS_SILENCE
+            self._buffering = False
+            packet = self._packets.popleft()
+            if available == self.MAX_FRAMES:
+                self._space.notify()
+            return packet
+
+    def is_opus(self) -> bool:
+        return True
+
+    def cleanup(self) -> None:
+        with self._space:
+            if self._closed:
+                return
+            self._closed = True
+            self._packets.clear()
+            self._space.notify()
+        # Kill FFmpeg before joining: the reader may be blocked on its pipe.
+        self._source.cleanup()
+        self._reader.join()
 
 
 class DiscordBotManager:
@@ -285,11 +359,11 @@ class DiscordBotManager:
         return check(predicate)
 
     async def _play_voice_audio(self, voice):
-        source = discord.FFmpegOpusAudio(
+        source = _BufferedOpusAudio(discord.FFmpegOpusAudio(
             self.voice_audio_url,
             before_options='-rw_timeout 5000000 -f hls -live_start_index -2 -max_reload 4 -m3u8_hold_counters 4',
             options='-vn -loglevel error',
-        )
+        ))
         loop = asyncio.get_running_loop()
         finished = loop.create_future()
 

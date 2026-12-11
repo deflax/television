@@ -176,7 +176,7 @@ A multi-channel live streaming platform with automated scheduling, Discord integ
 
 Enable the Discord bot and set `DISCORDBOT_VOICE_CHANNEL_ID` in `variables.env` to the ID of a regular voice channel (not a Stage or text channel). The bot needs **View Channel**, **Connect**, and **Speak** there. Rebuild and restart the API with `docker compose up -d --build api`.
 
-The bot joins automatically and relays the same live audio as the site, including when the station switches streams. It retries if the audio feed or voice connection drops. To turn the relay off without disabling the bot's text features, remove the voice channel ID or set it to `0`, then recreate the API container.
+The bot joins automatically and relays the same live audio as the site, including when the station switches streams. It buffers a few seconds of audio before playing and briefly sends silence if the feed stalls, then resumes once the buffer refills. It retries if the audio feed or voice connection drops. To turn the relay off without disabling the bot's text features, remove the voice channel ID or set it to `0`, then recreate the API container.
 
 ### Mux Service Variables
 
