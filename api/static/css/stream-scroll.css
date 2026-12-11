@@ -1,0 +1,81 @@
+@supports (animation-timeline: scroll(root block)) and (animation-range: 0% 100%) {
+    @media (prefers-reduced-motion: no-preference) {
+        /* Leave a scroll runway on desktops where the content may fit on one screen. */
+        @media (min-width: 768px) {
+            .stream-home {
+                min-block-size: calc(95svh - 50px);
+            }
+        }
+
+        [data-scroll-scene] {
+            --rise-start: 2%;
+            --rise-end: 32%;
+            --rise-distance: 20px;
+            --bend: 5deg;
+            --roll: calc(var(--bend) * 0.4);
+            --hue: 135deg;
+            animation: stream-rise linear, stream-warp ease-in forwards;
+            animation-timeline: scroll(root block);
+            animation-range: var(--rise-start) var(--rise-end), 30% 100%;
+        }
+
+        [data-scroll-scene="status"] {
+            --rise-distance: 18px;
+            --roll: 0deg;
+        }
+
+        [data-scroll-scene="schedule"],
+        [data-scroll-scene="controls"] {
+            --rise-start: 6%;
+            --rise-end: 42%;
+            --rise-distance: 12px;
+        }
+
+        [data-scroll-scene="schedule"] {
+            --roll: 0deg;
+        }
+
+        [data-scroll-scene="status"],
+        [data-scroll-scene="controls"],
+        [data-scroll-scene="footer"]:nth-child(odd) {
+            --bend: -5deg;
+            --hue: -105deg;
+        }
+
+        [data-scroll-scene="footer"] {
+            --rise-start: 12%;
+            --rise-end: 55%;
+            --rise-distance: clamp(16px, 4vh, 36px);
+        }
+
+        [data-scroll-scene="footer"]:nth-child(odd) {
+            --rise-start: 18%;
+            --rise-end: 65%;
+        }
+
+        [data-scroll-scene]:has(:fullscreen, .plyr--fullscreen-fallback, .dropdown-menu.show) {
+            animation: none;
+        }
+    }
+}
+
+@keyframes stream-rise {
+    0%, 100% {
+        translate: none;
+    }
+    25% {
+        translate: 0 var(--rise-distance);
+        animation-timing-function: ease-out;
+    }
+}
+
+@keyframes stream-warp {
+    from {
+        transform: none;
+        filter: none;
+    }
+    to {
+        transform: rotate(var(--roll)) skewX(var(--bend)) scale(0.96, 0.92);
+        filter: hue-rotate(var(--hue)) saturate(1.7);
+    }
+}

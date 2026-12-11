@@ -273,6 +273,7 @@ The audio-only endpoint is not an ABR variant and does not change `ABR_VARIANTS`
 - **Navigation** - Weather opens Earth Nullschool in a new tab with the three-hour precipitation overlay and surface winds. Stream scrolls the current page to the top without reloading playback; the logo is not a link. Archive opens a fullscreen modal only when enabled.
 - **SSE real-time updates** - Live visitor count, EPG changes, playhead updates
 - **Responsive design** - Mobile-friendly Bootstrap 5 interface
+- **Scroll effects** - On supported browsers, scrolling the live page lifts panels from below, then bends and shifts their colors as you go deeper. Return to the top to reset. The effect respects reduced-motion preferences.
 - **Playback controls** - The **Video / Audio** selector changes playback on this page and remembers the selected mode. Poster controls appear together in Audio mode. The **Stream links** menu matches its button's width; its **Video URL** and **Audio URL** items retain external-link icons and open in a new tab for external players.
 - **Sheep interactions** - Real sheep avoid one another, land on one-way platform tops, and climb visible platform sides
 - **Versioned frontend assets** - Local JavaScript and stylesheets use content-fingerprinted URLs so updated pages do not reuse incompatible cached code. Revisions are cached per API process; restart the API when deploying changed assets.

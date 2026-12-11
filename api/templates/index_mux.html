@@ -18,31 +18,32 @@
 
 {% block extra_head %}
     <link rel="stylesheet" href="{{ static_asset_url('css/sheep.css') }}">
+    <link rel="stylesheet" href="{{ static_asset_url('css/stream-scroll.css') }}">
 {% endblock %}
 
 {% block content %}
 <!-- Live Stream - Public Access -->
-<div class="content-container bg-dark text-white">
+<div class="content-container bg-dark text-white stream-home">
   <div id="stream" class="container-fluid p-3 bg-dark text-white">
     <div class="row">
       <div class="col-md-1 d-none d-md-block">
       </div>
       <div class="col-12 col-lg-10">
           <div class="content">
-              <div id="stream-media" class="sheep-surface">
+              <div id="stream-media" class="sheep-surface" data-scroll-scene="player">
               <video controls crossorigin playsinline poster="static/images/poster.png">
                 <track kind="captions" srclang="en" label="Decorative empty captions" src="/static/empty.vtt" default>
               </video>
               <img id="audio-only-poster" src="/static/images/derks24-ostfriesland.jpg" alt="Audio Only" style="display:none; width:100%; border-radius:4px;">
               </div>
-              <div class="d-flex justify-content-between align-items-center mt-1 mb-2">
+              <div class="d-flex justify-content-between align-items-center mt-1 mb-2" data-scroll-scene="status">
                 <p class="mb-0 text-secondary text-truncate flex-grow-1 me-2 now-playing-copy" id="epg-now-playing" style="display:none; min-width:0;" role="button" tabindex="0" aria-label="Copy now playing track" title="Copy now playing track">
                   <i class="fa fa-play-circle" aria-hidden="true"></i> <span id="epg-now-name" aria-live="polite"></span>
                 </p>
                 <p class="mb-0 text-secondary text-nowrap flex-shrink-0"><span id="visitor-number">-</span> <i class="fa fa-eye" aria-hidden="true"></i></p>
               </div>
               <div class="d-flex flex-column flex-md-row justify-content-md-between align-items-start">
-                <div id="epg-schedule" class="order-2 order-md-1 flex-grow-1">
+                <div id="epg-schedule" class="order-2 order-md-1 flex-grow-1" data-scroll-scene="schedule">
                   <div id="epg-day-programmes" aria-live="polite">
                     <p class="text-secondary"><i class="fa fa-calendar" aria-hidden="true"></i> Loading schedule...</p>
                   </div>
@@ -51,7 +52,7 @@
                     <time id="epg-day-date" class="ms-2 text-secondary text-nowrap" aria-live="polite"></time>
                   </nav>
                 </div>
-                <div class="stream-controls order-1 order-md-2 d-flex flex-wrap align-items-center gap-2 mb-2 mb-md-0 ms-md-3">
+                <div class="stream-controls order-1 order-md-2 d-flex flex-wrap align-items-center gap-2 mb-2 mb-md-0 ms-md-3" data-scroll-scene="controls">
                   <div id="audio-poster-controls" class="btn-group" role="group" aria-label="Audio poster" hidden>
                     <button type="button" id="audio-poster-choose-btn" class="btn btn-sm btn-outline-secondary sheep-surface" title="Choose local audio-only poster" hidden>
                       <i class="fa fa-image"></i> poster
