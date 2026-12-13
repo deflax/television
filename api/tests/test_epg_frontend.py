@@ -188,8 +188,6 @@ assert.match(elements['epg-day-date'].textContent, /Today/);
 for (let i = 0; i < 6; i++) next();
 assert.equal(visible().dataset.day, '2026-11-07');
 assert.match(visible().textContent, /18:00–19:00 Last UTC day/);
-next();
-assert.equal(visible().dataset.day, '2026-11-08');
 assert.equal(buttons.children[1].disabled, true);
 // Spring-forward also advances by calendar dates, not fixed 24-hour intervals.
 now = Date.parse('2026-03-08T12:00:00Z');
@@ -229,6 +227,17 @@ for (let i = 0; i < 7; i++) buttons.children[1].listeners.click();
 assert.equal(visible().dataset.day, '2026-11-08');
 assert.match(visible().textContent, /04:45–05:45 Final/);
 assert.equal(buttons.children[1].disabled, true);
+
+// Without a programme starting on the partial date, stop at the last full day.
+guide.programmes[1].start = '2026-11-07T17:00:00Z';
+app.renderEpg(guide, null);
+assert.equal(visible().dataset.day, '2026-11-02');
+for (let i = 0; i < 5; i++) buttons.children[1].listeners.click();
+assert.equal(visible().dataset.day, '2026-11-07');
+assert.match(visible().textContent, /22:45–05:45 \(2026-11-08\) Final/);
+assert.equal(buttons.children[1].disabled, true);
+buttons.children[1].listeners.click();
+assert.equal(visible().dataset.day, '2026-11-07');
 """, 'Asia/Kathmandu')
 
 

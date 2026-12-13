@@ -133,12 +133,6 @@ window.StreamApp.renderEpg = function(guide, playheadId, metadata = window.Strea
     days.push(localDay(date));
     date.setDate(date.getDate() + 1);
   }
-  const defaultDay = days.includes(todayKey) ? todayKey : days[0];
-  if (!days.includes(window.StreamApp.selectedEpgDay)) {
-    window.StreamApp.selectedEpgDay = null;
-  }
-  const dayKey = window.StreamApp.selectedEpgDay || defaultDay;
-  const offset = days.indexOf(dayKey);
   const timeFormat = new Intl.DateTimeFormat(undefined, {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
@@ -148,6 +142,17 @@ window.StreamApp.renderEpg = function(guide, playheadId, metadata = window.Strea
     const stop = new Date(programme.stop);
     programmesByDay.get(localDay(start))?.push({programme, start, stop});
   }
+  // The UTC window can spill into a local date without supplying any starts there.
+  if (days.length > 1 && lastDay !== todayKey && lastDay === localDay(end)
+      && programmesByDay.get(lastDay).length === 0) {
+    days.pop();
+  }
+  const defaultDay = days.includes(todayKey) ? todayKey : days[0];
+  if (!days.includes(window.StreamApp.selectedEpgDay)) {
+    window.StreamApp.selectedEpgDay = null;
+  }
+  const dayKey = window.StreamApp.selectedEpgDay || defaultDay;
+  const offset = days.indexOf(dayKey);
   if (dayDate) {
     dayDate.dateTime = dayKey;
     const dayName = dayKey === todayKey ? 'Today' : dayKey === tomorrowKey ? 'Tomorrow'
