@@ -192,11 +192,9 @@ class DiscordBotManager:
         return embed
 
     def _schedule_embeds(self, now):
-        """Build the shared UTC day view, including offline catalogue entries."""
+        """Build today's UTC guide from currently playable inputs."""
         day = now.date()
-        programmes = programmes_for_guide(
-            self.stream_manager.catalogue, self.stream_manager.database, now, count=1
-        )
+        programmes = programmes_for_guide(self.stream_manager.database.copy(), now, count=1)
         sections = []
         for programme in programmes:
             title = self._escape_discord_markdown(str(programme['title']))
@@ -213,7 +211,7 @@ class DiscordBotManager:
                 section += f'\n{description}'
             sections.append(section)
 
-        text = '\n\n'.join(sections) or 'No streams scheduled for this UTC date.'
+        text = '\n\n'.join(sections) or 'No playable streams in the guide for this UTC date.'
         chunks = []
         while text:
             end = min(len(text), 3500)
@@ -236,7 +234,7 @@ class DiscordBotManager:
             embeds.append(self._make_embed(
                 title=f'Schedule — {day.isoformat()} UTC{page}',
                 description=chunk,
-                footer='Planned schedule only; stream availability is not guaranteed.',
+                footer='Playable when posted. Run .epg for the latest guide.',
                 fields=[{'name': 'Watch', 'value': watch_url, 'inline': False}],
             ))
         return embeds
@@ -725,7 +723,7 @@ class DiscordBotManager:
             )
             await ctx.channel.send(embed=embed)
 
-        @self.bot.command(name='epg', help="Show today's planned schedule (UTC)")
+        @self.bot.command(name='epg', help="Show today's guide (UTC) for playable streams")
         async def epg(ctx):
             await self._send_daily_schedule(ctx.channel, datetime.now(timezone.utc))
 

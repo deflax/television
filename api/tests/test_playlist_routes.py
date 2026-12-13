@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import json
 import sys
@@ -47,6 +48,7 @@ class FixedDatetime(datetime):
 class FakeApp:
     def __init__(self):
         self.routes = {}
+        self.background_tasks = {}
 
     def route(self, path, methods):
         def register(function):
@@ -58,7 +60,11 @@ class FakeApp:
         return types.SimpleNamespace(body=body, headers={})
 
     def before_serving(self, function):
+        self.startup = function
         return function
+
+    def add_background_task(self, function):
+        self.background_tasks[function.__name__] = function
 
 
 class GuideRoutesTest(unittest.IsolatedAsyncioTestCase):
@@ -67,19 +73,22 @@ class GuideRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.logger = types.SimpleNamespace(info=lambda message: None)
         self.loggers = types.SimpleNamespace(content=self.logger, sse=self.logger)
         self.manager = types.SimpleNamespace(catalogue={
-            'offline': {'name': 'Offline & scheduled', 'start_at': '08', 'details': '<Episode>'},
+            'daily': {'name': 'Daily & scheduled', 'start_at': '08', 'details': '<Episode>'},
+            'offline': {'name': 'Offline show', 'start_at': '10'},
             'monday': {'name': 'Monday only', 'start_at': '12', 'days': ['mon']},
             'disabled': {'name': 'Disabled', 'start_at': 'never'},
             'excluded': {'name': 'Manual Monday', 'start_at': 'now', 'days': ['mon']},
             'offline-live': {'name': 'Offline live', 'start_at': 'now'},
         }, database={
+            'daily': {'name': 'Daily & scheduled', 'start_at': '08', 'details': '<Episode>'},
+            'monday': {'name': 'Monday only', 'start_at': '12', 'days': ['mon']},
             'live': {'name': 'Live', 'start_at': 'now'},
             'excluded': {'name': 'Manual Monday', 'start_at': 'now', 'days': ['mon']},
         }, playhead={'id': 'excluded', 'name': 'Manual Monday'})
         self.routes = load_routes('playlist_routes_under_test', 'web/playlist_routes.py')
         self.routes.register_playlist_routes(self.app, self.manager, self.loggers)
 
-    async def test_xml_uses_seven_utc_dates_and_offline_catalogue(self):
+    async def test_xml_uses_seven_utc_dates_for_playable_inputs(self):
         with patch.object(self.routes, 'datetime', FixedDatetime):
             response = await self.app.routes['/epg.xml']()
         self.assertEqual(response.headers['Content-Type'], 'application/xml; charset=utf-8')
@@ -91,11 +100,11 @@ class GuideRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tv.find('channel/icon').attrib['src'], 'https://TV.Example:8080/static/images/logo.png')
         programmes = tv.findall('programme')
         self.assertEqual(len(programmes), 9)
-        offline = [p for p in programmes if p.findtext('title') == 'Offline & scheduled']
-        self.assertEqual(len(offline), 7)
-        self.assertEqual(offline[0].attrib['start'], '20261101080000 +0000')
-        self.assertEqual(offline[-1].attrib['start'], '20261107080000 +0000')
-        self.assertEqual(offline[0].findtext('desc'), '<Episode>')
+        daily = [p for p in programmes if p.findtext('title') == 'Daily & scheduled']
+        self.assertEqual(len(daily), 7)
+        self.assertEqual(daily[0].attrib['start'], '20261101080000 +0000')
+        self.assertEqual(daily[-1].attrib['start'], '20261107080000 +0000')
+        self.assertEqual(daily[0].findtext('desc'), '<Episode>')
         monday = [p for p in programmes if p.findtext('title') == 'Monday only']
         self.assertEqual(monday[0].attrib['start'], '20261102120000 +0000')
         live = [p for p in programmes if p.findtext('title') == 'Live']
@@ -104,13 +113,20 @@ class GuideRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(live[0].attrib['stop'], '20261102000000 +0000')
         for programme in programmes:
             self.assertEqual(programme.attrib['channel'], 'tv.example')
-            self.assertNotIn(programme.findtext('title'), ('Disabled', 'Manual Monday', 'Offline live'))
+            self.assertNotIn(programme.findtext('title'), ('Disabled', 'Manual Monday', 'Offline live', 'Offline show'))
 
-    async def test_empty_runtime_does_not_hide_catalogue(self):
-        self.manager.database = {}
+    async def test_xml_drops_disconnected_inputs_and_restores_them_on_reconnect(self):
+        route = self.app.routes['/epg.xml']
+        daily = self.manager.database.pop('daily')
+        self.manager.database.pop('live')
         with patch.object(self.routes, 'datetime', FixedDatetime):
-            response = await self.app.routes['/epg.xml']()
-        self.assertEqual(len(ET.fromstring(response.body).findall('programme')), 8)
+            disconnected = ET.fromstring((await route()).body)
+            self.manager.database['daily'] = daily
+            reconnected = ET.fromstring((await route()).body)
+        self.assertEqual([p.findtext('title') for p in disconnected.findall('programme')], ['Monday only'])
+        self.assertEqual(
+            [p.findtext('title') for p in reconnected.findall('programme')].count('Daily & scheduled'), 7
+        )
 
     async def test_playlist_preserves_public_host_and_scheme(self):
         response = await self.app.routes['/live.m3u8']()
@@ -143,9 +159,39 @@ class GuideRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['catalogue']['live']['name'], 'Live')
         self.assertEqual(len(payload['programmes']), 9)
         self.assertNotIn('excluded', [p['id'] for p in payload['programmes']])
+        self.assertNotIn('offline', payload['catalogue'])
         self.assertTrue(all(p['start'].endswith('+00:00') for p in payload['programmes']))
         self.assertEqual(response.headers['Content-Type'], 'text/event-stream')
         self.assertEqual(state.sse_clients, set())
+
+    async def test_epg_monitor_broadcasts_removal_when_runtime_input_disconnects(self):
+        routes = load_routes('epg_sse_routes_under_test', 'web/sse_routes.py')
+        queue = asyncio.Queue()
+        state = types.SimpleNamespace(sse_clients={queue})
+        routes.register_sse_routes(self.app, self.manager, self.loggers, None, state)
+        await self.app.startup()
+
+        ticks = iter(('connected', 'disconnected'))
+
+        async def tick(_seconds):
+            phase = next(ticks, None)
+            if phase == 'disconnected':
+                self.manager.database.pop('daily')
+            elif phase is None:
+                raise asyncio.CancelledError
+
+        with (
+            patch.object(routes, 'datetime', FixedDatetime),
+            patch.object(routes, 'asyncio', types.SimpleNamespace(sleep=tick)),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.app.background_tasks['monitor_epg']()
+
+        connected, disconnected = [json.loads(queue.get_nowait()['data']) for _ in range(2)]
+        self.assertIn('daily', {p['id'] for p in connected['programmes']})
+        self.assertNotIn('daily', {p['id'] for p in disconnected['programmes']})
+        self.assertNotIn('daily', disconnected['catalogue'])
+        self.assertIn('monday', {p['id'] for p in disconnected['programmes']})
 
 
 if __name__ == '__main__':

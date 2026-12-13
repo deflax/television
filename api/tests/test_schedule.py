@@ -92,31 +92,17 @@ class ProgrammeScheduleTest(unittest.TestCase):
         self.assertEqual(len(programmes), 2)
         self.assertTrue(all(p['stop'] - p['start'] == timedelta(hours=12) for p in programmes))
 
-    def test_stopped_catalogue_entries_are_in_guide(self):
-        programmes = schedule.programmes_for_guide({
-            'offline': {'name': 'Stopped', 'start_at': '07'},
-            'offline-live': {'name': 'Stopped live', 'start_at': 'now'},
-        }, {}, datetime(2026, 11, 2, 20, tzinfo=timezone.utc))
-        self.assertEqual(len(programmes), 7)
-        self.assertTrue(all(p['id'] == 'offline' for p in programmes))
-        self.assertEqual(programmes[0]['start'].hour, 7)
-        self.assertEqual(programmes[0]['start'].date(), date(2026, 11, 2))
-
     def test_live_is_runtime_only_weekday_filtered_and_midnight_capped(self):
-        catalogue = {
-            'excluded': {'name': 'Tuesday only', 'start_at': 'now', 'days': ['tue']},
-            'offline': {'name': 'Offline', 'start_at': 'now'},
-        }
         database = {
             'live': {'name': 'Live', 'start_at': 'now'},
-            'excluded': {'name': 'Tuesday only', 'start_at': 'now'},
+            'excluded': {'name': 'Tuesday only', 'start_at': 'now', 'days': ['tue']},
             'never': {'name': 'Disabled', 'start_at': 'never'},
         }
         for hour, expected_stop in [(12, datetime(2026, 11, 2, 15, tzinfo=timezone.utc)),
                                     (23, datetime(2026, 11, 3, tzinfo=timezone.utc))]:
             now = datetime(2026, 11, 2, hour, tzinfo=timezone.utc)
             with self.subTest(hour=hour):
-                programmes = schedule.programmes_for_guide(catalogue, database, now)
+                programmes = schedule.programmes_for_guide(database, now)
                 self.assertEqual(len(programmes), 1)
                 self.assertEqual(programmes[0]['id'], 'live')
                 self.assertTrue(programmes[0]['live'])

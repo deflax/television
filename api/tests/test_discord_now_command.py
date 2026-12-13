@@ -195,15 +195,15 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         self.channel = types.SimpleNamespace(send=AsyncMock())
         self.delivered = None
         self.stream_manager = types.SimpleNamespace(
-            database={},
             catalogue={
-                'offline': {
-                    'name': 'Offline *film*',
+                'film': {
+                    'name': 'Evening *film*',
                     'start_at': '18',
                     'details': 'A [description](https://example.net) @everyone',
                     'prio': 1,
                     'days': ['mon'],
                 },
+                'offline': {'name': 'Offline show', 'start_at': '19', 'days': ['mon']},
                 'tomorrow': {
                     'name': 'Tuesday only',
                     'start_at': '19',
@@ -224,6 +224,9 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
             daily_announcement_date=lambda: self.delivered,
             mark_daily_announced=Mock(side_effect=self.mark_delivered),
         )
+        self.stream_manager.database = {
+            key: self.stream_manager.catalogue[key] for key in ('film', 'daily', 'tomorrow')
+        }
         self.manager = self.make_manager()
 
     def mark_delivered(self, day):
@@ -251,9 +254,12 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         return manager
 
     async def test_empty_runtime_still_posts_and_restart_uses_persisted_date(self):
+        self.stream_manager.database.clear()
         await self.manager.query_database()
         self.assertEqual(self.delivered, '2026-11-02')
         self.assertEqual(self.channel.send.await_count, 1)
+        embed = self.channel.send.call_args.kwargs['embed']
+        self.assertIn('No playable streams in the guide for this UTC date.', embed.description)
         await self.manager.query_database()
         restarted = self.make_manager()
         await restarted.query_database()
@@ -292,7 +298,7 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.send.await_count, 1)
         self.assertIn('2026-11-02', self.channel.send.call_args.kwargs['embed'].title)
 
-    async def test_today_view_uses_catalogue_and_is_shared_with_epg(self):
+    async def test_daily_post_and_discord_epg_share_the_playable_guide(self):
         commands = {}
 
         def command(name, help):
@@ -314,18 +320,29 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vars(manual), vars(automatic))
         self.assertIn('2026-11-02 UTC', manual.title)
         self.assertIn('18:00–20:00 UTC', manual.description)
-        self.assertIn('Offline \\*film\\*', manual.description)
+        self.assertIn('Evening \\*film\\*', manual.description)
         self.assertIn('\\[description\\]\\(https://example.net\\)', manual.description)
         self.assertIn('Daily show', manual.description)
+        self.assertNotIn('Offline show', manual.description)
         self.assertNotIn('Tuesday only', manual.description)
         self.assertNotIn('Live only', manual.description)
         self.assertNotIn('Never shown', manual.description)
         self.assertEqual(manual.fields[0]['value'], 'https://watch.example.com')
-        self.assertIn('not guaranteed', manual.footer)
+        self.assertIn('Playable when posted', manual.footer)
         mentions = command_channel.send.call_args.kwargs['allowed_mentions']
         self.assertFalse(mentions.everyone)
         self.assertFalse(mentions.users)
         self.assertFalse(mentions.roles)
+
+        film = self.stream_manager.database.pop('film')
+        await commands['epg'](types.SimpleNamespace(channel=command_channel))
+        after_disconnect = command_channel.send.call_args.kwargs['embed'].description
+        self.assertNotIn('Evening \\*film\\*', after_disconnect)
+        self.assertIn('Daily show', after_disconnect)
+
+        self.stream_manager.database['film'] = film
+        await commands['epg'](types.SimpleNamespace(channel=command_channel))
+        self.assertIn('Evening \\*film\\*', command_channel.send.call_args.kwargs['embed'].description)
 
     async def test_today_view_includes_only_current_runtime_live_entries(self):
         self.stream_manager.database = {
@@ -345,16 +362,9 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Live now (as of 12:00 UTC) — Live only', description)
         self.assertNotIn('Wrong day live', description)
 
-    async def test_empty_day_is_explicit(self):
-        self.stream_manager.catalogue = {}
-        await self.manager.query_database()
-        embed = self.channel.send.call_args.kwargs['embed']
-        self.assertIn('No streams scheduled for this UTC date.', embed.description)
-        self.assertEqual(self.delivered, '2026-11-02')
-
     async def test_large_metadata_splits_without_loss_and_marks_after_all_pages(self):
         details = 'Long *description* ' * 1200
-        self.stream_manager.catalogue['offline']['details'] = details
+        self.stream_manager.database['film']['details'] = details
         expected = self.manager._schedule_embeds(self.module.datetime.now(timezone.utc))
         self.assertGreater(len(expected), 1)
 
@@ -377,7 +387,7 @@ class DiscordScheduleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.delivered, '2026-11-02')
 
     async def test_partial_delivery_failure_does_not_mark_date(self):
-        self.stream_manager.catalogue['offline']['details'] = 'x' * 8000
+        self.stream_manager.database['film']['details'] = 'x' * 8000
         self.channel.send.side_effect = [None, RuntimeError('second page failed')]
         await self.manager.query_database()
         self.assertIsNone(self.delivered)

@@ -104,15 +104,15 @@ def programmes_for_days(catalogue: dict, start_day: date, count: int) -> list[di
     return programmes
 
 
-def programmes_for_guide(catalogue: dict, database: dict, now: datetime, count: int = 7) -> list[dict]:
-    """Add nonrecurring runtime live entries to the UTC catalogue guide."""
+def programmes_for_guide(database: dict, now: datetime, count: int = 7) -> list[dict]:
+    """Build the UTC guide for currently playable inputs."""
     now = now.astimezone(timezone.utc)
-    programmes = programmes_for_days(catalogue, now.date(), count)
+    programmes = programmes_for_days(database, now.date(), count)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     for channel_id, entry in database.items():
         if entry.get('start_at') != 'now':
             continue
-        days = entry.get('days', catalogue.get(channel_id, {}).get('days'))
+        days = entry.get('days')
         if days is not None and WEEKDAYS[now.weekday()] not in days:
             continue
         programmes.append({

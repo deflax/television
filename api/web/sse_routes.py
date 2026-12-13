@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Mapping
-import copy
 import json
 import time
 from datetime import datetime, timezone
@@ -20,11 +19,11 @@ MAX_HLS_VIEWER_REPORT_SIZE = 1000
 HLS_VIEWER_DISPLAY_MIN_CONNECTED_SECONDS = 30.0
 
 
-def build_epg_payload(stream_manager, now: datetime) -> dict:
-    """Keep guide visibility separate from the catalogue used for live labels."""
-    programmes = programmes_for_guide(stream_manager.catalogue, stream_manager.database, now)
+def build_epg_payload(database: dict, now: datetime) -> dict:
+    """Build the browser guide and its playhead labels from the same playable inputs."""
+    programmes = programmes_for_guide(database, now)
     return {
-        'catalogue': {**stream_manager.database, **stream_manager.catalogue},
+        'catalogue': database,
         'programmes': [
             {**programme, 'start': programme['start'].isoformat(), 'stop': programme['stop'].isoformat()}
             for programme in programmes
@@ -68,13 +67,10 @@ def register_sse_routes(app, stream_manager, loggers, discord_bot_manager, state
             except asyncio.QueueFull:
                 pass
 
-    async def _broadcast_epg() -> None:
-        if stream_manager is None:
-            return
-
+    async def _broadcast_epg(database: dict, now: datetime) -> None:
         event = {
             'type': 'epg',
-            'data': json.dumps(build_epg_payload(stream_manager, datetime.now(timezone.utc))),
+            'data': json.dumps(build_epg_payload(database, now)),
         }
         for queue in list(state.sse_clients):
             try:
@@ -180,7 +176,7 @@ def register_sse_routes(app, stream_manager, loggers, discord_bot_manager, state
                 yield f"event: visitors\ndata: {json.dumps({'visitors': state.hls_viewer_count})}\n\n"
 
                 if stream_manager is not None:
-                    initial_epg = build_epg_payload(stream_manager, datetime.now(timezone.utc))
+                    initial_epg = build_epg_payload(stream_manager.database.copy(), datetime.now(timezone.utc))
                     yield f'event: epg\ndata: {json.dumps(initial_epg)}\n\n'
 
                 while True:
@@ -227,14 +223,12 @@ def register_sse_routes(app, stream_manager, loggers, discord_bot_manager, state
             while True:
                 await asyncio.sleep(5)
                 if stream_manager is not None:
-                    snapshot = (
-                        copy.deepcopy(stream_manager.catalogue),
-                        copy.deepcopy(stream_manager.database),
-                        datetime.now(timezone.utc).date(),
-                    )
+                    now = datetime.now(timezone.utc)
+                    database = stream_manager.database.copy()
+                    snapshot = (database, now.date())
                     if snapshot != last_snapshot:
                         last_snapshot = snapshot
-                        await _broadcast_epg()
+                        await _broadcast_epg(database, now)
 
         app.add_background_task(monitor_playhead)
         app.add_background_task(monitor_epg)
