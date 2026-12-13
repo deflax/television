@@ -356,7 +356,7 @@ An empty archive leaves the producer unhealthy until media is added, while `vod-
 
 #### Weekly Guide and Daily Input Control
 
-The browser guide and `/epg.xml` use **today and the next six UTC dates** for currently playable inputs. When Restreamer detects a disconnect and the API marks the input unavailable, its entries drop out of both guides and return once the input is playable again. The browser converts programme times and groups their start dates using the browser's local timezone, including daylight-saving changes. It shows local today's programmes by default. The UTC window can span eight local dates; the first and last may contain only part of a day.
+The browser guide and `/epg.xml` cover **today and the next six UTC dates**. Today's UTC listings show only playable inputs; stopped or disconnected streams reappear there once playable. Later UTC dates show planned programmes even if the input is offline now. The browser converts programme times and groups their start dates using the browser's local timezone, including daylight-saving changes. It shows local today's programmes by default. The UTC window can span eight local dates; the first and last may contain only part of a day.
 
 Two compact arrow-only buttons (`<` and `>`) below the programme list move to the previous or next local date. The previous button is disabled on the first available local date, and the next button is disabled on the last date in the guide. Screen readers announce “Previous day” and “Next day”; use Tab to focus an enabled button and Enter or Space to activate it. The programme area reserves the natural height of the tallest day in the guide, including wrapped text, and adjusts automatically to screen width. Changing days therefore does not move the button row, and there is no internal list scrollbar. Only the selected day's programmes are visible or exposed to assistive technology.
 
@@ -368,7 +368,7 @@ Live updates preserve the selected date and button focus while the button remain
 
 XMLTV uses the full seven UTC days with explicit `+0000` offsets, for clients to convert to their own timezone. Programme entries end at the next strictly later listed programme start or midnight UTC, whichever comes first. Simultaneous starts share the same end boundary.
 
-- **Without `days`:** playable timed inputs appear daily, but the API does not automatically start or stop the Restreamer input.
+- **Without `days`:** timed inputs are scheduled daily, but the API does not automatically start or stop them.
 - **With `days`:** the first successful discovery on each UTC date makes one input decision. On listed days the API sends `start` unless the input is already started (including reconnecting); on excluded days it sends `stop` unless already stopped. Consecutive allowed days do not restart an already-started input.
 - **Manual overrides:** bot and Restreamer commands remain available. After the day's decision, polling and ordinary API restarts leave manual changes alone until the next UTC date. Newly discovered channels receive today's decision once.
 - **Failed commands:** the decision is saved before the command is sent. A failed or ambiguous command is logged, not retried every sync; use manual control if needed. A state-storage failure prevents an unrecorded automatic command.

@@ -194,7 +194,7 @@ class DiscordBotManager:
     def _schedule_embeds(self, now):
         """Build today's UTC guide from currently playable inputs."""
         day = now.date()
-        programmes = programmes_for_guide(self.stream_manager.database.copy(), now, count=1)
+        programmes = programmes_for_guide(self.stream_manager.database.copy(), now)
         sections = []
         for programme in programmes:
             title = self._escape_discord_markdown(str(programme['title']))

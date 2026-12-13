@@ -36,7 +36,7 @@ def register_playlist_routes(app, stream_manager, loggers) -> None:
 
     @app.route('/epg.xml', methods=['GET'])
     async def epg_xml_route():
-        """Serve seven UTC dates for currently playable inputs."""
+        """Serve today's playable guide and the next six UTC dates of planned programmes."""
         client_ip = get_client_address(request)
         loggers.content.info(f'[{client_ip}] epg.xml')
 
@@ -56,7 +56,9 @@ def register_playlist_routes(app, stream_manager, loggers) -> None:
 
         if stream_manager is not None:
             now = datetime.now(timezone.utc)
-            programmes = programmes_for_guide(stream_manager.database.copy(), now)
+            programmes = programmes_for_guide(
+                stream_manager.database.copy(), now, catalogue=stream_manager.catalogue,
+            )
 
             for prog in programmes:
                 fmt = '%Y%m%d%H%M%S +0000'

@@ -104,11 +104,16 @@ def programmes_for_days(catalogue: dict, start_day: date, count: int) -> list[di
     return programmes
 
 
-def programmes_for_guide(database: dict, now: datetime, count: int = 7) -> list[dict]:
-    """Build the UTC guide for currently playable inputs."""
+WEEKLY_GUIDE_DAYS = 7
+
+
+def programmes_for_guide(database: dict, now: datetime, *, catalogue: dict | None = None) -> list[dict]:
+    """List playable inputs today and, when supplied, catalogue schedules on future UTC dates."""
     now = now.astimezone(timezone.utc)
-    programmes = programmes_for_days(database, now.date(), count)
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    today = now.date()
+    programmes = programmes_for_days(database, today, 1)
+    tomorrow = today + timedelta(days=1)
+    midnight = datetime.combine(tomorrow, time.min, tzinfo=timezone.utc)
     for channel_id, entry in database.items():
         if entry.get('start_at') != 'now':
             continue
@@ -125,4 +130,6 @@ def programmes_for_guide(database: dict, now: datetime, count: int = 7) -> list[
             'live': True,
         })
     programmes.sort(key=lambda programme: (programme['start'], -programme['prio'], str(programme['id'])))
+    if catalogue is not None:
+        programmes.extend(programmes_for_days(catalogue, tomorrow, WEEKLY_GUIDE_DAYS - 1))
     return programmes
