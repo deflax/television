@@ -164,6 +164,28 @@ class StreamManagerMetadataTest(unittest.TestCase):
         manager = stream_manager_module.StreamManager(scheduler, client, config, logger)
         return manager, scheduler, logger, client
 
+    def test_in_flight_metadata_does_not_restore_a_removed_or_replaced_playhead(self):
+        for fallback in (False, True):
+            with self.subTest(fallback=fallback):
+                manager, _, _, _ = self.make_manager([], {})
+                manager.update_playhead('dub', 'Dub Techno', 1, 'http://example.test/dub.m3u8')
+                manager.database['dub'] = {}
+
+                def poll(playhead, timeout):
+                    manager.remove_channel_from_database('dub', 'Dub Techno', {'exec': 'unavailable'})
+                    if fallback:
+                        manager.update_playhead('next', 'Next', 0, 'http://example.test/next.m3u8')
+                    return {**playhead, 'metadata': {'stream_title': 'Old track'}}
+
+                manager.metadata_poller.poll = poll
+                manager.poll_current_metadata()
+
+                if fallback:
+                    self.assertEqual(manager.playhead['id'], 'next')
+                    self.assertNotIn('metadata', manager.playhead)
+                else:
+                    self.assertEqual(manager.playhead, {})
+
     def test_poll_current_metadata_uses_current_process_source_url_and_ignores_other_processes(self):
         current_process_id = 'channel-current'
         expected_source_url = 'https://example.test/current/live.m3u8'

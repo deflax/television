@@ -51,34 +51,28 @@ logging.getLogger('httpcore').setLevel(logging.WARNING)
 # Shutdown event
 shutdown_event = asyncio.Event()
 
-# Playhead monitor (set in main())
-_monitor: PlayheadMonitor | None = None
-
-# Track the latest playhead to cancel stale retries
-_current_playhead_url: str | None = None
+# Keep only the latest target while FFmpeg finishes a transition.
+_playhead_changed = asyncio.Event()
+_requested_playhead: tuple[str, str] | None = None
 
 
 async def on_playhead_change(new_url: str, stream_name: str) -> None:
-    """Handle playhead change from API.
-    
-    Delegates to stream_manager.switch_with_retry() which handles both
-    IDLE state (starts fresh) and RUNNING state (performs transition)
-    with exponential backoff on failure.
-    
-    A stale-check callback aborts retries when a newer playhead arrives.
-    """
-    global _current_playhead_url
-    _current_playhead_url = new_url
-    
-    logger.info(f'Switching to stream: {stream_name}')
-    
-    success = await stream_manager.switch_with_retry(
-        new_url,
-        should_abort=lambda: _current_playhead_url != new_url,
-    )
-    
-    if not success:
-        logger.error(f'Failed to switch to {stream_name}')
+    """Queue the latest channel without blocking the SSE reader."""
+    global _requested_playhead
+    _requested_playhead = (new_url, stream_name)
+    _playhead_changed.set()
+
+
+async def follow_playhead() -> None:
+    while not shutdown_event.is_set():
+        await _playhead_changed.wait()
+        if shutdown_event.is_set():
+            return
+        _playhead_changed.clear()
+        if _requested_playhead is not None:
+            new_url, stream_name = _requested_playhead
+            logger.info(f'Switching to stream: {stream_name}')
+            await stream_manager.switch_with_retry(new_url, _playhead_changed)
 
 async def run_server() -> None:
     """Run the HTTP server."""
@@ -113,15 +107,9 @@ async def shutdown() -> None:
     """Graceful shutdown."""
     logger.info('Shutting down...')
     shutdown_event.set()
-    if _monitor:
-        _monitor.stop()
+    _playhead_changed.set()
     await stream_manager.stop()
     logger.info('Shutdown complete')
-
-
-def handle_signal() -> None:
-    """Signal handler."""
-    asyncio.create_task(shutdown())
 
 
 async def main() -> None:
@@ -144,35 +132,36 @@ async def main() -> None:
     # Setup signal handlers
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, handle_signal)
+        loop.add_signal_handler(sig, shutdown_event.set)
     
     # Create playhead monitor
-    global _monitor
-    _monitor = PlayheadMonitor(on_change=on_playhead_change)
+    monitor = PlayheadMonitor(on_change=on_playhead_change)
     
     # Start background tasks
     manager_task = asyncio.create_task(stream_manager.run_loop())
+    playhead_task = asyncio.create_task(follow_playhead())
     cleanup_task = asyncio.create_task(cleanup_loop())
     hls_cleanup_task = asyncio.create_task(hls_cleanup_loop())
     hls_report_task = asyncio.create_task(hls_report_loop(API_URL))
     server_task = asyncio.create_task(run_server())
     
-    # Run playhead monitor (blocks until stopped)
+    monitor_task = asyncio.create_task(monitor.run())
+    shutdown_task = asyncio.create_task(shutdown_event.wait())
     try:
-        await _monitor.run()
-    except asyncio.CancelledError:
-        pass
-    
-    # Cleanup (only if not already shutting down)
-    if not shutdown_event.is_set():
+        await asyncio.wait((monitor_task, shutdown_task), return_when=asyncio.FIRST_COMPLETED)
+    finally:
         await shutdown()
-    
-    for task in [manager_task, cleanup_task, hls_cleanup_task, hls_report_task, server_task]:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        tasks = (
+            monitor_task, shutdown_task, playhead_task, manager_task, cleanup_task,
+            hls_cleanup_task, hls_report_task, server_task,
+        )
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 if __name__ == '__main__':

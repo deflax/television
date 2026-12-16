@@ -33,6 +33,7 @@ class StreamManager:
         self.database: Dict[str, Dict[str, Any]] = {}
         self.playhead: Dict[str, Any] = {}
         self.priority = 0
+        self._playhead_lock = threading.RLock()
         self.metadata_poller = PlayheadMetadataPoller(client, logger)
         self.catalogue: Dict[str, Dict[str, Any]] = {}
         self.schedule_day: str | None = None
@@ -45,6 +46,7 @@ class StreamManager:
         except FileNotFoundError:
             self._daily_state = {}
         self._readiness: dict[str, tuple[str, float, bool]] = {}
+        self._failed_readiness: set[str] = set()
         self._executed_programmes: set[tuple[str, str]] = set()
 
         # Discord-initiated command tracking: stream_id -> {action, actor_name}
@@ -131,9 +133,21 @@ class StreamManager:
             return
         if settings['start_at'] == DISABLED_STREAM_START:
             return
-        if not self._stream_is_playable(stream_id, stream_hls_url):
+        probe_url = stream_hls_url
+        internal_url = getattr(self.config, 'restreamer_internal_url', '')
+        if internal_url:
+            public_prefix = f'https://{self.config.core_hostname}/'
+            if stream_hls_url.startswith(public_prefix):
+                probe_url = internal_url.rstrip('/') + '/' + stream_hls_url[len(public_prefix):]
+        if not self._stream_is_playable(stream_id, probe_url):
+            current = self.database.get(stream_id)
+            if (current and current['src'] == stream_hls_url
+                    and stream_id not in self._failed_readiness):
+                self._failed_readiness.add(stream_id)
+                return
             self.remove_channel_from_database(stream_id, stream_name, {'exec': 'unavailable'})
             return
+        self._failed_readiness.discard(stream_id)
         self.database[stream_id] = {
             **settings, 'name': stream_name, 'src': stream_hls_url,
             'details': settings.get('details', ''),
@@ -194,6 +208,7 @@ class StreamManager:
         state: Any
     ) -> None:
         """Remove channel from database and handle cleanup."""
+        self._failed_readiness.discard(stream_id)
         if stream_id not in self.database:
             return
 
@@ -215,9 +230,10 @@ class StreamManager:
         self._executed_programmes = {
             key for key in self._executed_programmes if key[0] != stream_id
         }
-        if stream_id == self.playhead.get('id'):
-            self.playhead = {}
-            self.priority = 0
+        with self._playhead_lock:
+            if stream_id == self.playhead.get('id'):
+                self.playhead = {}
+                self.priority = 0
     
     def get_next_stream(self) -> Optional[Dict[str, Any]]:
         """Pick a random stream from the database, excluding the currently playing one.
@@ -257,7 +273,12 @@ class StreamManager:
         return {'stream_id': stream_id, 'stream_name': entry['name'], 'stream_hls_url': entry['src']}
 
     def poll_current_metadata(self) -> None:
-        self.playhead = self.metadata_poller.poll(self.playhead, self._metadata_timeout())
+        with self._playhead_lock:
+            playhead = self.playhead
+        updated = self.metadata_poller.poll(playhead, self._metadata_timeout())
+        with self._playhead_lock:
+            if self.playhead is playhead:
+                self.playhead = updated
 
     def _metadata_timeout(self) -> float:
         timeout = getattr(self.config, 'metadata_timeout', None)
@@ -273,13 +294,15 @@ class StreamManager:
         stream_hls_url: str
     ) -> None:
         """Update the playhead with new stream information."""
-        self.playhead = {
+        playhead = {
             "id": stream_id,
             "name": stream_name,
             "prio": stream_prio,
             "head": stream_hls_url
         }
-        self.logger.info(f'Playhead: {str(self.playhead)}')
+        with self._playhead_lock:
+            self.playhead = playhead
+        self.logger.info(f'Playhead: {str(playhead)}')
     
     def exec_stream(
         self, 
@@ -289,16 +312,17 @@ class StreamManager:
         stream_hls_url: str
     ) -> None:
         """Execute stream based on priority."""
-        if stream_prio > self.priority:
-            self.priority = stream_prio
-            self.logger.info(f'Source priority is now set to: {self.priority}')
-            self.update_playhead(stream_id, stream_name, stream_prio, stream_hls_url)
-        elif stream_prio == self.priority:
-            self.update_playhead(stream_id, stream_name, stream_prio, stream_hls_url)
-        else:
-            self.logger.warning(
-                f'Source with higher priority ({self.priority}) is blocking. Skipping playhead update.'
-            )
+        with self._playhead_lock:
+            if stream_prio > self.priority:
+                self.priority = stream_prio
+                self.logger.info(f'Source priority is now set to: {self.priority}')
+                self.update_playhead(stream_id, stream_name, stream_prio, stream_hls_url)
+            elif stream_prio == self.priority:
+                self.update_playhead(stream_id, stream_name, stream_prio, stream_hls_url)
+            else:
+                self.logger.warning(
+                    f'Source with higher priority ({self.priority}) is blocking. Skipping playhead update.'
+                )
     
     def _save_daily_state(self, state: dict) -> None:
         """Atomically persist decisions before sending commands."""

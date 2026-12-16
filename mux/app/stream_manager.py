@@ -11,7 +11,7 @@ The key insight is to:
 import asyncio
 import logging
 from enum import Enum, auto
-from typing import Optional, Callable
+from typing import Optional
 
 from config import TRANSITION_TIMEOUT, HLS_SEGMENT_TIME
 from segment_store import segment_store, setup_output_dirs
@@ -21,7 +21,6 @@ from audio_hls_sidecar import AudioHLSRunner
 logger = logging.getLogger(__name__)
 
 # Retry / backoff settings (shared between switch retries and crash recovery)
-RETRY_MAX_ATTEMPTS = 5
 RETRY_BACKOFF_BASE = 2.0  # seconds, doubles each attempt
 RETRY_BACKOFF_MAX = 60.0  # maximum backoff cap
 
@@ -138,53 +137,23 @@ class StreamManager:
         
         return False
     
-    async def switch(self, new_url: str) -> bool:
-        """Switch to a new stream URL with clean transition.
-        
-        This is the core transition logic that ensures clean segment boundaries.
-        Returns True if switch was successful.
-        """
-        async with self._lock:
-            return await self._switch_unlocked(new_url)
-    
-    async def switch_with_retry(
-        self,
-        new_url: str,
-        should_abort: Callable[[], bool] | None = None,
-    ) -> bool:
-        """Switch to a new stream URL, retrying with exponential backoff on failure.
-        
-        Args:
-            new_url: HLS stream URL to switch to.
-            should_abort: Optional callback checked before each retry. If it
-                          returns True the retry loop exits early (e.g. when a
-                          newer playhead change has arrived).
-        
-        Returns True if the switch eventually succeeded.
-        """
-        for attempt in range(1, RETRY_MAX_ATTEMPTS + 1):
-            if should_abort and should_abort():
-                logger.info('Switch retry aborted (superseded)')
-                return False
-            
-            if await self.switch(new_url):
-                return True
-            
-            if attempt == RETRY_MAX_ATTEMPTS:
-                logger.error(
-                    f'Switch failed after {RETRY_MAX_ATTEMPTS} attempts: '
-                    f'{new_url[:60]}...'
-                )
-                return False
-            
-            backoff = _calc_backoff(attempt)
-            logger.warning(
-                f'Switch failed (attempt {attempt}/{RETRY_MAX_ATTEMPTS}), '
-                f'retrying in {backoff:.1f}s...'
-            )
-            await asyncio.sleep(backoff)
-        
-        return False  # unreachable, but keeps type checker happy
+    async def switch_with_retry(self, new_url: str, superseded: asyncio.Event) -> None:
+        """Retry the desired source until it starts or the playhead changes."""
+        backoff = RETRY_BACKOFF_BASE
+        while True:
+            async with self._lock:
+                if superseded.is_set():
+                    return
+                if await self._switch_unlocked(new_url):
+                    return
+
+            logger.warning(f'Switch failed for {new_url[:60]}..., retrying in {backoff:.1f}s')
+            try:
+                await asyncio.wait_for(superseded.wait(), timeout=backoff)
+            except TimeoutError:
+                backoff = min(backoff * 2, RETRY_BACKOFF_MAX)
+            else:
+                return
     
     async def _switch_unlocked(self, new_url: str) -> bool:
         """Switch to a new stream URL (caller must hold lock)."""

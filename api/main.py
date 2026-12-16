@@ -36,6 +36,7 @@ class Config:
         self.log_level_sse = os.environ.get('API_LOG_LEVEL_SSE', 'WARN').upper()
 
         self.core_hostname = os.environ.get('CORE_API_HOSTNAME', 'stream.example.com')
+        self.restreamer_internal_url = os.environ.get('RESTREAMER_INTERNAL_URL', 'http://restreamer:8080')
         self.core_username = os.environ.get('CORE_API_AUTH_USERNAME', 'admin')
         self.core_password = os.environ.get('CORE_API_AUTH_PASSWORD', 'pass')
         self.core_sync_period = int(os.environ.get('CORE_SYNC_PERIOD', DEFAULT_CORE_SYNC_PERIOD))

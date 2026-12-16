@@ -190,7 +190,23 @@ class WeeklyControlTest(unittest.TestCase):
                 self.assertEqual(manager.playhead['id'], entry['reference'])
                 playable.remove(entry['reference'])
                 manager.core_api_sync()
+                self.assertEqual(manager.playhead['id'], entry['reference'])
+                playable.add(entry['reference'])
+                manager.core_api_sync()
+                playable.remove(entry['reference'])
+                manager.core_api_sync()
+                self.assertEqual(manager.playhead['id'], entry['reference'])
+                manager.core_api_sync()
                 self.assertEqual(manager.playhead['id'], fallback['reference'])
+
+    def test_readiness_uses_mux_input_url_without_changing_public_playhead(self):
+        manager = self.manager(Core(channel('radio', running=True)))
+        self.config.restreamer_internal_url = 'http://restreamer:8080/'
+        manager._stream_is_playable = lambda key, url: url == 'http://restreamer:8080/memfs/radio.m3u8'
+
+        manager.core_api_sync()
+
+        self.assertEqual(manager.playhead['head'], 'https://core.test/memfs/radio.m3u8')
 
     def test_simultaneous_equal_priority_programmes_do_not_alternate_each_sync(self):
         core = Core(channel('a', running=True), channel('b', running=True))

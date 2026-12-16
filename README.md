@@ -183,7 +183,7 @@ The bot joins when the first person enters the configured voice channel and stop
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `API_URL` | `http://api:8080` | Internal API URL for SSE connection |
-| `RESTREAMER_INTERNAL_URL` | `http://restreamer:8080` | Internal restreamer URL (bypasses public hostname) |
+| `RESTREAMER_INTERNAL_URL` | `http://restreamer:8080` | Internal Restreamer URL used by the mux and by API playback checks; leave empty to use the public hostname |
 | `CORE_API_HOSTNAME` | - | Public restreamer hostname (for URL rewriting) |
 | `MUX_MODE` | `copy` | Mode: `copy` (passthrough) or `abr` (adaptive bitrate) |
 | `HLS_SEGMENT_TIME` | `4` | HLS segment duration (seconds) |
@@ -375,7 +375,9 @@ XMLTV uses the full seven UTC days with explicit `+0000` offsets, for clients to
 - **`never`:** no automatic input commands or programme entries, even with `days`.
 - **`now`:** only currently playable live inputs appear as live entries, not invented recurring programmes. Explicit `days` still controls daily ingest and guide visibility.
 
-Input control and programme timing are separate: an allowed input starts at the beginning of the UTC day, while `start_at` controls programme selection. On every Core sync (normally every 15 seconds), due programmes can be selected once output is playable and priority permits. This catches sources becoming ready just after any scheduled time, including midnight. The previous playable source stays selected while the scheduled source is unavailable. HLS readiness requires playlist advancement and a readable latest segment; output that stops advancing for more than 60 seconds is no longer a playback/fallback candidate.
+Input control and programme timing are separate: an allowed input starts at the beginning of the UTC day, while `start_at` controls programme selection. On every Core sync (normally every 15 seconds), due programmes can be selected once output is playable and priority permits. This catches sources becoming ready just after any scheduled time, including midnight. The previous playable source stays selected while the scheduled source is unavailable. An HLS check requires a readable latest segment and a playlist that has advanced within the last 60 seconds.
+
+The API keeps a previously playable input through one failed HLS check; a second consecutive failure makes it unavailable. A Restreamer input that is explicitly stopped is removed immediately. If the mux cannot start the selected source, it keeps retrying with backoff and switches its attention to the latest selection when the playhead changes.
 
 With the Discord bot enabled, `.epg` shows today's UTC guide for currently playable inputs, just like the browser guide and `/epg.xml`. If `DISCORDBOT_LIVE_CHANNEL_ID` is configured, the bot also posts a snapshot of that guide after daily reconciliation, with programme descriptions and a watch link from `SERVER_NAME`. The daily post doesn't update after it is sent; run `.epg` for the latest guide. If nothing is playable, the guide says so. Discord outages are retried when the bot becomes available; old dates are not posted as a backlog.
 
