@@ -12,6 +12,7 @@ import ssl
 from urllib.parse import SplitResult, urlsplit
 
 import requests
+from urllib3.exceptions import HTTPError, ReadTimeoutError
 
 
 class _IcyRawResponse(Protocol):
@@ -71,7 +72,13 @@ def read_icy_metadata_result(source_url: str, timeout: float) -> IcyMetadataResu
     except requests.RequestException:
         return socket_result
 
-    response_result = _read_stream_title_from_response(response)
+    try:
+        with response:
+            response_result = _read_stream_title_from_response(response)
+    except (TimeoutError, ReadTimeoutError):
+        response_result = IcyMetadataResult(title=None, reason='requests-read-timeout')
+    except (OSError, HTTPError):
+        response_result = IcyMetadataResult(title=None, reason='requests-read-failed')
     if response_result.title:
         return response_result
     return IcyMetadataResult(title=None, reason=f'socket={socket_result.reason};requests={response_result.reason}')
@@ -201,6 +208,10 @@ def _read_icy_stream_title_from_socket(parsed_url: SplitResult, timeout: float) 
             return IcyMetadataResult(title=None, reason='socket-header-missing')
         headers = _parse_socket_headers(header_bytes)
         return _read_stream_title_from_response(_SocketIcyResponse(headers, _BufferedSocketRaw(stream, buffered)))
+    except TimeoutError:
+        return IcyMetadataResult(title=None, reason='socket-timeout')
+    except OSError:
+        return IcyMetadataResult(title=None, reason='socket-io-failed')
     finally:
         stream.close()
 

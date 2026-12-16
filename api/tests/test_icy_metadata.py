@@ -3,6 +3,9 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from urllib3.exceptions import ReadTimeoutError
 
 # pyright: reportMissingImports=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportAttributeAccessIssue=false, reportArgumentType=false, reportAny=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportUnannotatedClassAttribute=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false, reportUnusedCallResult=false, reportUnusedParameter=false
 
@@ -254,6 +257,54 @@ class IcyMetadataTest(unittest.TestCase):
         self.assertEqual(result, 'Example Artist - Example Track')
         self.assertIn(b'Icy-MetaData: 1', fake_socket.sent)
         self.assertTrue(fake_socket.closed)
+
+    def test_socket_timeout_falls_back_to_requests(self):
+        module = load_icy_metadata_module()
+
+        for phase, socket_payload in (
+            ('headers', b''),
+            ('audio', build_socket_response(b'A' * 8)),
+            ('metadata length', build_socket_response(b'A' * 16)),
+            ('metadata body', build_socket_response(b'A' * 16 + b'\x02partial')),
+        ):
+            with self.subTest(phase=phase):
+                stalled_socket = FakeSocket(socket_payload)
+                recv = stalled_socket.recv
+
+                def recv_until_timeout(size: int) -> bytes:
+                    chunk = recv(size)
+                    if not chunk:
+                        raise TimeoutError('timed out')
+                    return chunk
+
+                response = FakeIcyResponse(
+                    headers={'icy-metaint': '16'},
+                    payload=build_metadata_payload('Fallback Artist - Fallback Track'),
+                )
+                with (
+                    patch.object(stalled_socket, 'recv', recv_until_timeout),
+                    patch.object(module.socket, 'create_connection', return_value=stalled_socket),
+                    patch.object(module.requests, 'get', return_value=response),
+                ):
+                    result = module.read_icy_metadata_result('http://example.test/live', timeout=3.5)
+
+                self.assertEqual(result.title, 'Fallback Artist - Fallback Track')
+                self.assertTrue(stalled_socket.closed)
+
+    def test_both_transports_timing_out_returns_diagnostic_result(self):
+        module = load_icy_metadata_module()
+        stalled_socket = FakeSocket(b'')
+        response = FakeIcyResponse(headers={'icy-metaint': '16'}, payload=b'')
+        with (
+            patch.object(stalled_socket, 'recv', side_effect=TimeoutError('timed out')),
+            patch.object(module.socket, 'create_connection', return_value=stalled_socket),
+            patch.object(module.requests, 'get', return_value=response),
+            patch.object(response.raw, 'read', side_effect=ReadTimeoutError(None, '/live', 'timed out')),
+        ):
+            result = module.read_icy_metadata_result('http://example.test/live', timeout=3.5)
+
+        self.assertIsNone(result.title)
+        self.assertEqual(result.reason, 'socket=socket-timeout;requests=requests-read-timeout')
 
     def test_read_icy_stream_title_returns_none_for_empty_metadata_block(self):
         module = load_icy_metadata_module()
