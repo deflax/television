@@ -20,8 +20,9 @@
 }
 
 .sheep-debug-easter-egg {
-    display: flex;
-    justify-content: flex-end;
+    position: absolute;
+    right: 0.25rem;
+    bottom: 0.25rem;
 }
 
 .sheep-debug-toggle {
